@@ -148,7 +148,15 @@ def compare(row, odds, budget, threshold=0, limit=None, role='taker'):
     now = time.time()
     if any(not -3<=now-int(b['timestamp'])/1000<=20 for b in books):
         raise ValueError('Стакан устарел. Повторите запрос.')
-    return [quote(b,odds[1-i],budget,row['rate'],threshold,limit,role) for i,b in enumerate(books)]
+    results=[]
+    for i,b in enumerate(books):
+        x=quote(b,odds[1-i],budget,row['rate'],threshold,limit,role)
+        if x:
+            for side in ('bids','asks'):
+                levels=[(float(a['price']),float(a['size'])) for a in b[side] if float(a['size'])>0]
+                x[side]=sorted(levels,reverse=side=='bids')[:14]
+        results.append(x)
+    return results
 
 def selfcheck():
     import duel
@@ -230,6 +238,10 @@ class Handler(BaseHTTPRequestHandler):
             if path.path=='/':
                 data = (ROOT/'index.html').read_bytes()
                 mime='text/html; charset=utf-8'
+            elif path.path in ('/edge/app.js','/edge/style.css','/edge/inter.ttf','/edge/classic.html','/edge/OFL.txt','/edge/LUCIDE.txt'):
+                asset=ROOT/path.path[1:]
+                data=asset.read_bytes()
+                mime={'.js':'text/javascript','.css':'text/css','.ttf':'font/ttf','.html':'text/html; charset=utf-8','.txt':'text/plain'}[asset.suffix]
             elif path.path=='/selfcheck':
                 data=json.dumps(selfcheck()).encode()
             elif path.path=='/markets':

@@ -147,7 +147,7 @@ def scan(rows,read,compare,budget,mode,game,direct=False):
     def check(pair):
         k,e=pair
         row=entries[k]
-        item=dict(id=k,title=row['title'])
+        item=dict(id=k,title=row['title'],start=row['start'],slug=row['slug'],live=row['live'],teams=row['teams'])
         try:
             detail=read('events/'+str(e['id']))
             quote=prices(row,e,detail)
