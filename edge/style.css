@@ -26,3 +26,11 @@ aside .hero{margin:10px 0 12px}aside hr{margin:13px 0}aside .stat{margin:10px 0}
  #detail .params>hr:first-child{display:none}
 }
 @media(max-width:720px){.stat>b{white-space:normal}.leg small{max-width:165px}.subdate{display:none}.team b{font-size:12px}.team small{display:block}}
+
+.filters{flex-wrap:wrap}
+.venue select{color:var(--a)}
+.matchLinks{margin:0 0 16px;gap:10px}
+.matchLinks>*{flex:1;text-align:center;border:var(--line);border-radius:9px;padding:10px 0;font-size:13px}
+.matchLinks a:hover{border-color:var(--a)}
+@media(max-width:720px){.venue{grid-column:span 2}}
+@media(max-width:720px){#rows[data-venue="predict"] .tr>:nth-child(3):before{content:"Predict"}}

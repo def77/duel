@@ -1,4 +1,5 @@
 """Public match-winner snapshots from the Betby widget on duel.com/sports."""
+import re
 import time
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +29,13 @@ def convert(eid,event,live,stamp):
     result['bookmakers']=[dict(key='duel',last_update=iso(stamp),markets=[dict(title='Winner',outcomes=outcomes)])]
     return result
 
+def match_path(eid,desc,catalog):
+    parts=[catalog[group].get(str(desc.get(field)),{}).get('slug','')
+           for field,group in [('sport','sports'),('category','categories'),('tournament','tournaments')]]
+    parts.append(desc.get('slug',''))
+    if str(eid).isdigit() and all(re.fullmatch(r'[a-zA-Z0-9_-]+',v or '') for v in parts):
+        return '/'+ '/'.join(parts)+'-'+str(eid)
+
 def feed(fetch,live):
     base=BASE.format('live' if live else 'prematch')
     def part(version): return fetch(base+str(int(version)))
@@ -35,9 +43,11 @@ def feed(fetch,live):
     versions=index['top_events_versions']+index['rest_events_versions']
     if not 0<len(versions)<=32: raise ValueError('Duel.com изменил формат расписания.')
     events={}
+    catalog={key:{} for key in ("sports","categories","tournaments")}
     with ThreadPoolExecutor(4) as pool:
         for page in pool.map(part,versions):
             if page['epoch']!=index['epoch']: raise ValueError('Duel.com обновляет расписание.')
+            for key in catalog: catalog[key].update(page.get(key,{}))
             events.update(page.get('events',{}))
     if not page['snapshot_complete']: raise ValueError('Duel.com вернул неполное расписание.')
     # Follow the feed cursor. Discard changed lines rather than merging partial prices.
@@ -57,7 +67,9 @@ def feed(fetch,live):
     for eid,event in events.items():
         try:
             row=convert(eid,event,live,stamp)
-            if row: result.append(row)
+            if row:
+                row['duelPath']=match_path(eid,event['desc'],catalog)
+                result.append(row)
         except (ValueError,TypeError,KeyError,AttributeError): continue
     return result
 

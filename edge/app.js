@@ -17,6 +17,14 @@ function save(k,v){try{localStorage.setItem('edge-'+k,JSON.stringify(v))}catch{$
 let prefs=getSaved('prefs',{bank:100,threshold:0,minSize:0,limit:''})
 let archive=getSaved('history',[]),current=[],visible=[],last=null,selected='',tab='scan',mode='all',sort='roi',dir=-1
 let paused=false,busy=false,next=0,generation=0,previous=new Set(),sound=false,ctx,failed=false
+$('venue').value=getSaved('venue','poly')==='predict'?'predict':'poly'
+const venueName=v=>v==='predict'?'Predict.fun':'Polymarket'
+function matchLinks(r){
+ const base=r.venue==='predict'?'https://predict.fun/market/':'https://polymarket.com/event/'
+ const link=(url,label)=>'<a target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+label+' ↗</a>'
+ const duel=/^[/][a-zA-Z0-9_/-]+-\d+$/.test(r.duelPath)?link('https://duel.com/sports?bt-path='+r.duelPath,'Duel.com'):'<small>Нет ссылки Duel</small>'
+ return '<div class="matchLinks flex">'+link(base+encodeURIComponent(r.slug),venueName(r.venue))+duel+'</div>'
+}
 $('role').value=getSaved('role','taker')
 function setLabels(){
  $('bankBtn').textContent='Бюджет $'+prefs.bank
@@ -50,24 +58,27 @@ function detail(r,expanded=false){
  '<div class="summary"><div class="hero"><h3>'+esc(rowName(r))+'</h3><p>'+esc(codes[r.code]||r.code)+'　/　'+esc(r.format)+'　/　'+(r.live?'Лайв':date(r.start)+' в '+time(r.start)+' МСК')+'</p></div>'+
  '<div class="flex between '+color+'"><div class="big">'+pct(x.roi)+'</div><div class="profit">'+(x.profit>0?'+':'−')+cash(Math.abs(x.profit))+'</div></div>'+
  '<p class="hint age warning" data-until="'+r.until+'">'+(stale(r)?'Архивная цена · ':'Снимок · ')+date(r.at)+' '+time(r.at,true)+' МСК</p><hr>'+
- chart(r)+'<hr>'+leg('Polymarket',r.pm,cent(x.avg),x.pm+x.fee)+leg('Duel',r.du,'×'+fmt(r.odds),x.duel)+
- '<div class="bar" style="--part:'+100*(x.pm+x.fee)/x.total+'%"></div>'+stat('Всего',cash(x.total))+stat('Объём покупки',fmt(x.shares)+' долей')+stat('Комиссия в сумме Poly',cash(x.fee))+
+ matchLinks(r)+chart(r)+'<hr>'+leg(venueName(r.venue),r.pm,cent(x.avg),x.pm+x.fee)+leg('Duel',r.du,'×'+fmt(r.odds),x.duel)+
+ '<div class="bar" style="--part:'+100*(x.pm+x.fee)/x.total+'%"></div>'+stat('Всего',cash(x.total))+stat('Объём покупки',fmt(x.shares)+' долей')+stat('Комиссия в сумме покупки',cash(x.fee))+
  (maker?stat('Уже заявлено по цене',fmt(x.queued)+' долей'):stat('Проскальзывание',cent(x.slippage)))+
  '<p class="hint">'+warning+'</p></div>'+
  (expanded?'<div class="params"><hr><h2>Параметры заявки</h2>'+stat('Площадка Duel · лимит',r.limit?cash(+r.limit):'Неизвестен')+
  (maker?stat('Лучшая покупка / продажа',cent(x.bid)+' / '+cent(x.bestAsk))+stat('Тейкер на том же снимке',x.takerRoi==null?'Нет объёма':pct(x.takerRoi)+' на '+cash(x.takerTotal)):stat('Лучшая / последняя цена',cent(x.bestAsk)+' / '+cent(x.worstAsk))+stat('Объём при пороге '+x.threshold+'%',cash(x.capacity))+stat('При расходе '+cash(x.fullTotal),pct(x.fullRoi)))+
  '<hr><h2>Стакан · '+(maker?'покупки':'продажи')+'</h2><p>Цена и количество долей · до 8 лучших уровней</p>'+
  levels.slice(0,8).map(([v,n])=>'<div class="depth flex between" style="--n:'+n/max*100+'%">'+cent(v)+'<b>'+fmt(n)+'</b></div>').join('')+
- '<p>'+esc(r.title)+'</p><div class="flex between"><a target="_blank" rel="noopener" href="https://polymarket.com/event/'+encodeURIComponent(r.slug)+'">Polymarket ↗</a><a href="https://duel.com/sports" target="_blank" rel="noopener">Duel.com ↗</a></div></div>':
+ '<p>'+esc(r.title)+'</p></div>':
  '<button class="primary wide" data-expand>'+icon('calculator')+'Открыть расчёт</button>')
 }
 function render(){
+ const venue=$('venue').value
+ $('rows').dataset.venue=venue
+ $('venueColumn').textContent=$('venueFooter').textContent=venueName(venue)
  const query=$('query').value.toLowerCase().trim()
- const list=(tab==='history'?archive:current).filter(r=>(tab!=='alerts'||signal(r)&&!stale(r))&&($('game').value==='all'||r.code===$('game').value)&&r.title.toLowerCase().includes(query))
+ const list=(tab==='history'?archive:current).filter(r=>(r.venue||'poly')===venue&&(tab!=='alerts'||signal(r)&&!stale(r))&&($('game').value==='all'||r.code===$('game').value)&&r.title.toLowerCase().includes(query))
  visible=list.filter(r=>mode==='all'||(mode==='live')===r.live)
  if(sort!=='time')visible.sort((a,b)=>dir*(a.x[sort]-b.x[sort]))
  const n= current.filter(r=>signal(r)&&!stale(r)).length
- $('badge').textContent=tab==='history'?archive.length+' записей':'Сигналы · '+n
+ $('badge').textContent=tab==='history'?list.length+' записей':'Сигналы · '+n
  $('heading').textContent=names[tab]
  $('line').textContent=tab==='scan'?'Линия матчей':tab==='history'?'Последние расчёты':'По заданному порогу'
  $('when').textContent=tab==='history'?'Снимок':'Старт'
@@ -118,7 +129,7 @@ async function scan(){
  const gen=generation,role=$('role').value
  if(!current.length)render()
  try{
-  const res=await fetch('/scan',{method:'POST',headers:{'Content-Type':'application/json','X-Scan':'1'},body:JSON.stringify({direct:true,game:$('game').value,mode:'',role,budget:prefs.bank,limit:prefs.limit,threshold:prefs.threshold}),signal:AbortSignal.timeout(45000)})
+  const res=await fetch('/scan',{method:'POST',headers:{'Content-Type':'application/json','X-Scan':'1'},body:JSON.stringify({direct:true,venue:$('venue').value,game:$('game').value,mode:'',role,budget:prefs.bank,limit:prefs.limit,threshold:prefs.threshold}),signal:AbortSignal.timeout(45000)})
   const data=await res.json()
   if(gen!==generation)return
   if(!res.ok||data.error)throw Error(data.error||'Источник недоступен')
@@ -127,8 +138,8 @@ async function scan(){
    if(m.error)continue
    m.values.forEach((x,i)=>{
     if(!x)return
-    const key=[m.id,i,role].join('-')
-    result.push({key,x,at,role,limit:prefs.limit,code:m.slug.split('-')[0],slug:m.slug,title:m.title,format:m.title.match(/BO\d+/i)?.[0]||'Серия',pm:m.teams[i],du:m.teams[1-i],odds:m.odds[1-i],live:m.live,start:m.start*1000,until:Math.min(x.bookTime*1000+20000,m.stamp*1000+(m.live?20000:120000),m.live?Infinity:m.start*1000)})
+    const venue=$('venue').value,key=[venue,m.id,i,role].join('-')
+    result.push({key,venue,duelPath:m.duelPath,x,at,role,limit:prefs.limit,code:m.slug.split('-')[0],slug:m.slug,title:m.title,format:m.title.match(/BO\d+/i)?.[0]||'Серия',pm:m.teams[i],du:m.teams[1-i],odds:m.odds[1-i],live:m.live,start:m.start*1000,until:Math.min(x.bookTime*1000+20000,m.stamp*1000+(m.live?20000:120000),m.live?Infinity:m.start*1000)})
    })
   }
   current=result.sort((a,b)=>b.x.roi-a.x.roi)
@@ -167,9 +178,9 @@ document.addEventListener('click',e=>{
    return
   }
   openDialog('info','<div class="flex between"><h2>Детали поиска</h2><button class="close">'+icon('x')+'</button></div>'+
-  (last?stat('Polymarket',last.pm)+stat('Duel.com',last.duel)+stat('Совпало матчей',last.found)+stat('Проверено',last.checked)+
-  '<p>'+esc(last.leagues.join(' · '))+'</p>'+last.items.filter(m=>m.error).map(m=>'<p>'+esc(m.title)+'<br>'+esc(m.error)+'</p>').join(''):'<p>Пока нет данных.</p>')+
-  '<p>В каждой строке первая команда относится к Polymarket, вторая к Duel. Для одного матча возможны два направления. Звёздочка означает, что срок действия цены истёк.</p><a href="/edge/classic.html">Ручной расчёт, диагностика и DuelAPI ↗</a>')
+  (last?stat(venueName($('venue').value),last.pm)+stat('Duel.com',last.duel)+stat('Совпало матчей',last.found)+stat('Проверено',last.checked)+
+  '<p>'+esc(last.leagues.join(' · '))+'</p>'+last.items.map(m=>'<p>'+esc(m.title)+(m.error?'<br>'+esc(m.error):'')+'</p>'+matchLinks({...m,venue:$('venue').value})).join(''):'<p>Пока нет данных.</p>')+
+  '<p>В каждой строке первая команда относится к '+venueName($('venue').value)+', вторая к Duel. Для одного матча возможны два направления. Звёздочка означает, что срок действия цены истёк.</p><a href="/edge/classic.html">Ручной расчёт, диагностика и DuelAPI ↗</a>')
  }
 })
 $('prefs').onsubmit=e=>{
@@ -189,6 +200,7 @@ $('query').oninput=render
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!document.querySelector('dialog[open]')&&e.target.tagName!=='INPUT'){e.preventDefault();$('query').focus()}})
 for(const [id,key] of [['roiSort','roi'],['volSort','total']])$(id).onclick=()=>{dir=sort===key?-dir:-1;sort=key;render()}
 $('role').onchange=()=>{save('role',$('role').value);reset()}
+$('venue').onchange=()=>{save('venue',$('venue').value);reset()}
 $('game').onchange=reset
 $('refresh').onclick=scan
 $('toggle').onclick=()=>{paused=!paused;labels();if(!paused)scan()}

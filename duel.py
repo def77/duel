@@ -86,7 +86,7 @@ def scan(rows,read,compare,budget,mode,game,direct=False):
     if (game!='all' and game not in games) or mode not in ('','0','1') or not 1<=budget<=1000000:
         raise ValueError('Выберите дисциплину и проверьте бюджет.')
     entries={k:r for k,r in rows.items() if (r['slug'].split('-')[0] in games if game=='all' else r['slug'].startswith(game+'-')) and (not mode or int(mode)==r['live'])}
-    if not entries: raise ValueError('На Polymarket нет подходящих матчей.')
+    if not entries: raise ValueError('На выбранной площадке нет подходящих матчей.')
     sports=[s for s in read('sports') if s.get('active',True)]
     result=dict(credits=2,found=0,checked=0,items=[],sports=[s['key'] for s in sports if sport_game(s)])
     result.update(pm=len(entries),duel=0,expired=0,unknown=0,leagues=[],examples=[],catalog=[s['key'] for s in sports])
@@ -147,7 +147,7 @@ def scan(rows,read,compare,budget,mode,game,direct=False):
     def check(pair):
         k,e=pair
         row=entries[k]
-        item=dict(id=k,title=row['title'],start=row['start'],slug=row['slug'],live=row['live'],teams=row['teams'])
+        item=dict(id=k,duelPath=e.get('duelPath'),title=row['title'],start=row['start'],slug=row['slug'],live=row['live'],teams=row['teams'])
         try:
             detail=read('events/'+str(e['id']))
             quote=prices(row,e,detail)
@@ -165,7 +165,7 @@ def scan(rows,read,compare,budget,mode,game,direct=False):
             try:
                 values=compare(row,odds,budget)
             except Exception:
-                return dict(item,error='Стакан Polymarket устарел или недоступен. Расчёт пропущен.')
+                return dict(item,error='Стакан устарел или недоступен. Расчёт пропущен.')
             now=time.time()
             if not -3<=now-stamp<=(20 if row['live'] else 120) or (not row['live'] and now>=row['start']):
                 return dict(item,error=f'Проверьте начало матча и время цены Duel. Возраст котировки {int(now-stamp)} сек. Расчёт пропущен.')

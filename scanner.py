@@ -67,7 +67,7 @@ def calculate(b, odds, budget, rate, threshold=0, limit=None):
     # Profit is linear within a price level. Check endpoints, venue minima
     # and the point where average return reaches the requested threshold.
     for depth,(p,n) in enumerate(sorted(prices.items()),1):
-        f=rate*p*(1-p)
+        f=rate*min(p,1-p) if b.get('predict') else rate*p*(1-p)
         unit=p+f+1/odds
         spent=cost+fee+shares/odds
         take=min(n,(budget-spent)/unit,cap-shares)
@@ -123,6 +123,7 @@ def maker_quote(b, odds, budget, limit=None, improve=False):
     size=size.quantize(D('0.01'),rounding=ROUND_DOWN)
     if size<D(str(b['min_order_size'])) or size<=0: return None
     pm=size*price
+    if b.get('predict') and pm<1: return None
     stake=size/k
     total=pm+stake
     return dict(role='maker',pm=float(pm),duel=float(stake),fee=0,total=float(total),
@@ -143,8 +144,12 @@ def quote(b, odds, budget, rate, threshold=0, limit=None, role='taker'):
     return result
 
 def compare(row, odds, budget, threshold=0, limit=None, role='taker'):
-    with ThreadPoolExecutor(2) as pool:
-        books = list(pool.map(book,row['tokens']))
+    if 'predict' in row:
+        import predict
+        books=predict.books(row)
+    else:
+        with ThreadPoolExecutor(2) as pool:
+            books = list(pool.map(book,row['tokens']))
     now = time.time()
     if any(not -3<=now-int(b['timestamp'])/1000<=20 for b in books):
         raise ValueError('Стакан устарел. Повторите запрос.')
@@ -213,13 +218,17 @@ class Handler(BaseHTTPRequestHandler):
             def sized(row, odds, budget):
                 return compare(row,odds,budget,threshold,limit,role)
             if q.get('direct') is True:
-                data=direct.scan(markets(),get,sized,float(q['budget']),q['mode'],q['game'])
+                venue=q.get('venue','poly')
+                if venue not in ('poly','predict'): raise ValueError('Выберите площадку')
+                import predict
+                rows=predict.markets() if venue=='predict' else markets()
+                data=direct.scan(rows,get,sized,float(q['budget']),q['mode'],q['game'])
             else:
                 data=duel.scan(markets(),diagnostics.trace(duel.client(q['key'].strip()),records) if q.get('diagnose') else duel.client(q['key'].strip()),sized,float(q['budget']),q['mode'],q['game'])
             status=200
         except Exception as exc:
             status=400
-            msg=str(exc) if type(exc)==ValueError and str(exc).startswith(('Duel.com','DuelAPI','Проверьте','Выберите','На Polymarket')) else 'Не удалось обработать ответ. Проверьте настройки и формат данных.'
+            msg=str(exc) if type(exc)==ValueError and str(exc).startswith(('Duel.com','DuelAPI','Проверьте','Выберите','На выбранной','Predict.fun')) else 'Не удалось обработать ответ. Проверьте настройки и формат данных.'
             data={'error':msg}
         if isinstance(q,dict) and q.get('diagnose') is True:
             diagnostics.save(records,data,str(q.get('key','')).strip())
