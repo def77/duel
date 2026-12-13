@@ -1,0 +1,14 @@
+# Local diagnostic reports, downloaded data and temporary scripts
+/work/
+*.log
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets.*
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.DS_Store

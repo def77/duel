@@ -1,0 +1,302 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Киберспорт • Polymarket × Duel</title>
+<style>
+*{box-sizing:border-box}body{background:#0b1118;color:#edf4fb;font:15px/1.5 system-ui;margin:0 auto;padding:4vw;max-width:1260px}header,nav,form,.line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.line{justify-content:space-between}h1{font-size:clamp(24px,4vw,36px);letter-spacing:-1px;margin:12px 0}small,a,.pos{color:#68edbf}p,label,summary,#status{color:#aab8ca}main{display:grid;grid-template-columns:37% 1fr;gap:20px;margin-top:20px}section,aside{background:#121c27;border:1px solid #263645;border-radius:16px;padding:20px}button,input,select{background:#1b2939;color:inherit;font:inherit;border:1px solid #364759;padding:10px 14px;border-radius:9px;min-width:0}button,select,summary{cursor:pointer}input{width:100%;margin-top:5px}label{flex:1;min-width:115px}button:hover,.selected{border-color:#68edbf}#list{max-height:62vh;overflow:auto;margin-top:14px}#list button{width:100%;text-align:left;margin-bottom:7px}b,small{display:block}#go{background:#68edbf;color:#07221a;font-weight:bold;width:100%}article{padding:16px 0;border-bottom:1px solid #364759}strong{font-size:24px}details{margin-top:18px}.neg{color:#ffa395}h2{font-size:21px}#result{margin-top:16px}@media(max-width:760px){main{grid-template-columns:1fr}#list{max-height:200px}section,aside{padding:14px}}
+input[type=checkbox]{width:auto;accent-color:#68edbf}#monitor{border-top:1px solid #364759;padding-top:12px}#monitor p{font-size:13px}#timer{font-size:15px}#report{margin-top:16px}article[data-old]{opacity:.72}
+</style>
+<header><div><small>КИБЕРСПОРТ　 /　 ПОБЕДИТЕЛЬ МАТЧА</small><h1>Polymarket × Duel</h1></div><button id="refresh">Обновить матчи ↻</button></header>
+<div id="status"></div>
+<section style="margin-top:16px"><button id="check">Самопроверка без ключа</button>
+<span>0 кредитов · без ставок</span><div id="checks" aria-live="polite"></div></section>
+<section style="margin-top:16px">
+<small>СРАВНЕНИЕ КОЭФФИЦИЕНТОВ</small>
+<form id="scan"><label style="flex:1 1 235px">Покупка на Polymarket<select style="width:100%" id="role"><option value="taker">Тейкер · по стакану</option><option value="maker">Мейкер · лучшая покупка</option><option value="improve">Мейкер · на шаг выше</option></select></label>
+<select id="source" aria-label="Источник"><option value="direct">Duel.com · без ключа</option><option value="api">DuelAPI · по ключу</option></select>
+<label id="keyfield" style="flex:2" hidden>Ключ DuelAPI<input type="password" id="secret" autocomplete="off" placeholder="X-API-Key"></label>
+<label>Бюджет, $<input id="bank" type="number" value="100" step=".01" min="1" max="1000000" required></label>
+<label>Лимит Duel, $<input id="limit" type="number" step=".01" min=".01" max="1000000" placeholder="Неизвестен"></label>
+<select id="game" aria-label="Дисциплина"><option value="all">До 3 игр</option><option value="codmw">Call of Duty</option><option value="cs2">CS2</option><option value="dota2">Dota 2</option><option value="val">Valorant</option><option value="lol">LoL</option><option value="hok">Honor of Kings</option><option value="r6">Rainbow Six</option><option value="rl">Rocket League</option><option value="sc2">StarCraft II</option></select>
+<select id="phase" aria-label="Стадия"><option value="">Лайв + прематч</option><option value="1">Лайв</option><option value="0">Прематч</option></select>
+<button id="run" style="background:#68edbf;color:#07221a">Найти вилки</button>
+<button id="diagnose">Диагностика для Codex</button>
+</form>
+<p id="roleHelp"></p><p id="free">Публичная линия Duel.com · до 30 совпадений за поиск · без расхода кредитов. Время снимка указано по данным ленты. Сверьте коэффициенты и правила расчёта перед ставкой.</p><div id="paid" hidden><p>В режиме «До 3 игр» выбираются доступные игры с наибольшим числом матчей Polymarket. Проверяются котировки 2–3 совпадений, сначала лайв. До 37 кредитов по <a href="https://api.duelapi.com/docs#credits" target="_blank" rel="noopener">тарифу DuelAPI</a>. Ключ передаётся через сервер сканера в DuelAPI и не сохраняется приложением.</p>
+<p>«Диагностика для Codex» запускает один поиск и сохраняет в рабочей папке последний отчёт с матчами, ценами и ошибками без ключа и бюджета.</p></div><div id="monitor">
+<nav>
+<label>Автообновление
+<select id="interval"><option value="0">Выкл.</option><option value="15">15 сек</option><option value="30">30 сек</option><option value="60">1 мин</option></select></label>
+<small id="timer" role="status"></small>
+</nav>
+<p>Выбор интервала сразу запускает поиск. Оставьте вкладку открытой. В фоне браузер может задерживать проверки.</p>
+</div>
+<nav>
+<label>Порог, % <input style="width:82px" id="minimum" type="number" step="any" min="0" max="100000" value="0" form="scan"></label>
+<label>Мин. сумма, $ <input id="minSize" type="number" style="width:90px" step=".01" min="0" value="0"></label>
+<label><input type="checkbox" id="only"> Только выше порога</label>
+<label><input type="checkbox" id="sound"> Звук при новом сигнале</label>
+<span id="audioError"></span>
+</nav>
+<p>Порог доходности и лимит ставки Duel применяются при поиске. Минимальная сумма фильтрует сигналы по общим затратам на обеих площадках. Без введённого лимита доступность ставки Duel не подтверждена.</p><div id="report" aria-live="polite"></div>
+</section>
+<main><aside><nav><select id="mode"><option value="">Все матчи</option><option value="1">Лайв</option><option value="0">Прематч</option></select><span id="count"></span></nav><input id="search" placeholder="Команда, игра или турнир"><div id="list"></div></aside>
+<section><small>DUEL　 /　 РУЧНОЙ ВВОД</small><h2 id="title">Выберите матч</h2>
+<div id="panel" hidden><div class="line"><a id="link" target="_blank" rel="noopener">Polymarket ↗</a><a href="https://duel.com/sports" target="_blank" rel="noopener">Duel ↗</a></div>
+<p>Введите десятичные коэффициенты Duel на победу в серии. Проверьте формат матча, правила отмены и технической победы на обеих площадках.</p>
+<form id="form"><label style="flex:1 1 235px">Покупка на Polymarket<select style="width:100%" id="manualRole"><option value="taker">Тейкер · по стакану</option><option value="maker">Мейкер · лучшая покупка</option><option value="improve">Мейкер · на шаг выше</option></select></label><label><span id="first"></span><input id="a" type="number" step="any" min="1.001" max="1000" required></label><label><span id="second"></span><input id="b" type="number" step="any" min="1.001" max="1000" required></label><label>Бюджет, $<input id="budget" type="number" value="100" step=".01" min="1" max="1000000" required></label><label>Лимит Duel, $<input id="manualLimit" type="number" step=".01" min=".01" max="1000000" placeholder="Неизвестен"></label><button id="go">Сравнить оба исхода</button></form>
+<p id="manualHelp"></p><div id="result" aria-live="polite"></div><details><summary>Правила Polymarket</summary><p id="rules"></p></details>
+<p>Расчёт ориентировочный. Для тейкера учтены глубина стакана и комиссия Polymarket. Для мейкера комиссия нулевая, возможные вознаграждения не учтены. Если лимит не введён, он неизвестен. Комиссии Duel, округление ставок и изменение цен не учтены.</p></div></section></main>
+<script>
+const $=id=>document.getElementById(id), fmt=x=>x.toFixed(2), clock=()=>new Date().toLocaleTimeString('ru')
+let rows={}, id='', version=0
+function explain(input,target){
+ const role=$(input).value
+ $(target).textContent=role==='taker'?'Тейкер покупает по доступным ценам продажи. В расчёте учтены комиссия и глубина стакана.':
+ 'Мейкер · Post-only. '+(role==='improve'?'Цена на шаг выше лучшей покупки, если позволяет спред. ':'Цена равна лучшей заявке на покупку. ')+
+ 'Прибыль и сумма на Duel рассчитаны только для полного исполнения заявки. Оно может быть частичным или не произойти. За время ожидания коэффициент Duel может измениться. Сканер не выставляет заявки.'
+}
+function liquidity(el,x){
+ if(x.role==='maker'){
+  const line=document.createElement('b'),info=document.createElement('div')
+  line.textContent='Лимит '+(x.avg*100).toFixed(2)+' ¢ × '+fmt(x.shares)+' долей · всего '+fmt(x.total)+' $ при полном исполнении'
+  info.textContent='Лучшая покупка '+(x.bid*100).toFixed(2)+' ¢ · продажа '+(x.bestAsk*100).toFixed(2)+' ¢ · уже заявлено по вашей цене '+fmt(x.queued)+' долей.'
+  const comparison=document.createElement('small')
+  comparison.textContent=x.takerRoi==null?'Тейкер · недостаточно объёма':'Тейкер по тому же стакану · '+fmt(x.takerRoi)+'% при затратах '+fmt(x.takerTotal)+' $'
+  el.append(line,info,comparison)
+  return
+ }
+
+ const main=document.createElement('b'),info=document.createElement('details'),head=document.createElement('summary')
+ const cash=n=>n.toFixed(2)+' $'
+ main.textContent=(x.capacity>0?'Максимум прибыли при затратах ':'Расчёт на ')+cash(x.total)+' из '+cash(x.budget)
+ if(x.capacity>0) main.textContent+=' · До '+cash(x.capacity)+' при '+(x.threshold>0?'пороге '+x.threshold+'%':'положительной доходности')
+ else main.textContent+=' · Нет объёма с нужной доходностью'
+ head.textContent='Стакан Polymarket · средняя цена '+x.avg.toFixed(4)+' $ · проскальзывание '+Math.max(0,x.slippage*100).toFixed(2)+' ¢'
+ info.append(head,'По лучшей цене '+x.bestAsk.toFixed(4)+' $ доступно '+fmt(x.topSize)+' долей. В расчёте '+fmt(x.shares)+' долей, уровней цены '+x.levels+', последняя цена '+x.worstAsk.toFixed(4)+' $.',document.createElement('br'),'При использовании '+cash(x.fullTotal)+' расчётная доходность '+fmt(x.fullRoi)+'%. '+(x.limit==null?'Лимит Duel неизвестен.':'Введённый лимит Duel '+cash(x.limit)+'.'))
+ el.append(main,info)
+}
+function clearResult(){version++;$('result').replaceChildren()}
+function select(k){
+ id=k;clearResult();$('a').value=$('b').value=''
+ const r=rows[k];$('panel').hidden=!r;$('title').textContent=r?r.title:'Выберите матч'
+ if(r){$('first').textContent=r.teams[0];$('second').textContent=r.teams[1];$('rules').textContent=r.rules;$('link').href='https://polymarket.com/event/'+encodeURIComponent(r.slug)}
+ render()
+}
+function render(){
+ const list=$('list');list.replaceChildren()
+ for(const [k,r] of Object.entries(rows).sort((a,b)=>a[1].start-b[1].start)){
+ if(($('mode').value && +$('mode').value!==+r.live)||!r.title.toLowerCase().includes($('search').value.toLowerCase()))continue
+ const btn=document.createElement('button'), tag=document.createElement('small')
+ tag.textContent=(r.live?'● ЛАЙВ':'ПРЕМАТЧ')+'　'+new Date(r.start*1000).toLocaleString('ru',{dateStyle:'short',timeStyle:'short'})
+ btn.append(tag,r.title);btn.onclick=()=>select(k);btn.className=id===k?'selected':'';list.append(btn)
+ }
+ $('count').textContent='Матчей '+list.childElementCount
+}
+async function api(url){const res=await fetch(url);const data=await res.json();if(!res.ok)throw Error(data.error);return data}
+async function load(){
+ $('refresh').disabled=true;$('status').textContent='Загружаю матчи Polymarket…'
+ try{rows=await api('/markets');select('');$('status').textContent='Polymarket · список получен в '+clock()+' · время местное'}
+ catch(e){$('status').textContent=e.message}
+ finally{$('refresh').disabled=false}
+}
+$('refresh').onclick=load;$('mode').onchange=$('search').oninput=()=>select('');$('form').oninput=clearResult
+$('form').onsubmit=async e=>{
+ e.preventDefault();clearResult();const v=version,r=rows[id],out=$('result');out.textContent='Проверяю стаканы…'
+ try{
+ const data=await api('/compare?'+new URLSearchParams({role:$('manualRole').value,id,live:+r.live,a:$('a').value,b:$('b').value,limit:$('manualLimit').value,budget:$('budget').value}))
+ if(version!==v)return
+ out.textContent='Снимок на '+clock()+' · коэффициенты Duel введены вручную'
+ data.forEach((x,i)=>{
+ const el=document.createElement('article'),title=document.createElement('b')
+ title.textContent='Polymarket · '+r.teams[i]+'  /  Duel · '+r.teams[1-i];el.append(title)
+ if(x){
+ const num=document.createElement('strong');num.className=x.profit>0?'pos':'neg'
+ num.textContent=(x.role==='maker'?'Мейкер · если исполнится · ':'Тейкер · ')+fmt(x.roi)+'%　'+fmt(x.profit)+' $'
+ el.append(num,document.createElement('br'),'Polymarket '+fmt(x.pm)+' $ + комиссия '+fmt(x.fee)+' $ · Duel '+fmt(x.duel)+' $',document.createElement('br'),'Всего '+fmt(x.total)+' $ · средняя цена '+x.avg.toFixed(4)+' $')
+ liquidity(el,x)
+ }else el.append($('manualRole').value==='taker'?'Недостаточно ликвидности или сумма ниже минимума':'Нет подходящей цены Post-only или сумма ниже минимума')
+ out.append(el)
+ })
+ }catch(err){if(version===v)out.textContent=err.message}
+}
+load()
+let busy=false,next=0,previous=new Set(),audioContext
+const isDirect=()=>$('source').value==='direct'
+function interval(){return isDirect()?Number($('interval').value)*1000:0}
+function schedule(){next=interval()?Date.now()+interval():0}
+function tone(){
+ if(!audioContext||audioContext.state!=='running')return
+ const ctx=audioContext,t=ctx.currentTime
+ for(const [delay,hz] of [[0,660],[.14,880]]){
+  const osc=ctx.createOscillator(),gain=ctx.createGain()
+  osc.frequency.value=hz
+  gain.gain.setValueAtTime(.001,t+delay)
+  gain.gain.exponentialRampToValueAtTime(.08,t+delay+.01)
+  gain.gain.exponentialRampToValueAtTime(.001,t+delay+.17)
+  osc.connect(gain).connect(ctx.destination)
+  osc.start(t+delay);osc.stop(t+delay+.18)
+ }
+}
+$('sound').onchange=async()=>{
+ if(!$('sound').checked)return
+ try{
+  audioContext??=new AudioContext()
+  await audioContext.resume()
+  tone()
+ }catch{
+  $('sound').checked=false
+  $('audioError').textContent='Браузер заблокировал звук.'
+ }
+}
+function filterResults(notify=false){
+ const threshold=Math.max(0,Number($('minimum').value)||0)
+ const found=new Set()
+ let visible=0
+ for(const card of $('report').querySelectorAll('article')){
+  const roi=Number(card.dataset.roi)
+  const fresh=Date.now()<Number(card.dataset.expires)
+  const ok=fresh&&roi>0&&roi+1e-9>=threshold&&Number(card.dataset.total)>=Number($('minSize').value)
+  if(ok)found.add(card.dataset.signal)
+  if(card.dataset.expires&&!fresh&&!card.dataset.old){
+   card.dataset.old='1'
+   card.querySelector('strong').textContent='Снимок устарел'
+   card.querySelector('strong').className='neg'
+  }
+  card.hidden=$('only').checked&&!ok
+  if(!card.hidden)visible++
+ }
+ if(notify&&$('sound').checked&&[...found].some(key=>!previous.has(key)))tone()
+ previous=found
+ const counter=$('report').querySelector('[data-counter]')
+ if(counter)counter.textContent='Сравнено матчей '+counter.dataset.counter+' · Сигналов по порогу '+found.size
+ const empty=$('report').querySelector('[data-empty]')
+ if(empty)empty.hidden=visible>0||!$('only').checked
+}
+function resetSearch(){
+ previous.clear()
+ $('report').replaceChildren()
+ schedule()
+}
+$('role').onchange=()=>{resetSearch();explain('role','roleHelp')}
+$('manualRole').onchange=()=>{clearResult();explain('manualRole','manualHelp')}
+explain('role','roleHelp')
+explain('manualRole','manualHelp')
+for(const id of ['bank','phase','game','limit','minimum'])$(id).oninput=resetSearch
+$('minSize').oninput=$('only').onchange=()=>filterResults()
+$('interval').onchange=()=>{
+ if(!interval()){next=0;return}
+ if(!busy)$('scan').requestSubmit($('run'))
+}
+function tick(){
+ if(!busy&&$('report').querySelector('article'))filterResults()
+ if(!interval()){$('timer').textContent='';return}
+ if(busy){$('timer').textContent='Идёт проверка…';return}
+ if(!$('scan').checkValidity()){$('timer').textContent='Проверьте бюджет, лимит и порог';return}
+ if(Date.now()>=next){
+  $('scan').requestSubmit($('run'))
+  return
+ }
+ $('timer').textContent='Следующий поиск через '+Math.ceil((next-Date.now())/1000)+' с'
+}
+setInterval(tick,1000)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()})
+function sourceChanged(){
+ $('interval').value='0'
+ $('monitor').hidden=!isDirect()
+ resetSearch()
+ const direct=$('source').value==='direct'
+ for(const key of ['keyfield','paid','diagnose'])$(key).hidden=direct
+ $('free').hidden=!direct
+ $('secret').required=!direct
+ $('secret').value=''
+ $('game').options[0].textContent=direct?'Все 6 игр':'До 3 игр'
+ for(const o of $('game').options)o.disabled=direct&&['hok','r6','sc2'].includes(o.value)
+ if($('game').selectedOptions[0].disabled)$('game').value='all'
+ $('report').replaceChildren()
+}
+$('source').onchange=sourceChanged
+sourceChanged()
+$('scan').onsubmit=async e=>{
+ e.preventDefault()
+ if(busy)return
+ busy=true
+ const out=$('report'),form=e.target
+ const direct=$('source').value==='direct'
+ const body=JSON.stringify({direct,role:$('role').value,diagnose:!direct&&e.submitter?.id==='diagnose',key:direct?'':$('secret').value,game:$('game').value,mode:$('phase').value,limit:$('limit').value,threshold:$('minimum').value,budget:$('bank').value})
+ $('secret').value=''
+ for(const el of form.elements)el.disabled=true
+ out.textContent='Сверяю матчи и запрашиваю котировки…'
+ try{
+ const res=await fetch('/scan',{signal:AbortSignal.timeout(45000),method:'POST',headers:{'Content-Type':'application/json','X-Scan':'1'},body})
+ const data=await res.json()
+ if(data.error)throw Error((data.saved?'Отчёт сохранён. ':'')+data.error)
+ out.textContent=(data.saved?'Отчёт сохранён. ':'')+clock()+' · Polymarket '+data.pm+' · Duel '+(data.leagues.length?data.duel:'расписание не загружено')+' · Устарело '+data.expired+' · Совпадений '+data.found+' · Проверено '+data.checked+' · Расход до '+data.credits+' кр.'
+ const note=document.createElement('p')
+ const valid=data.items.filter(m=>!m.error).flatMap(m=>m.values||[]).filter(Boolean)
+ note.textContent=data.note||(valid.length?(valid.some(x=>x.profit>0)?'Сверьте правила расчёта и текущие цены.':'Среди проверенных котировок положительной доходности нет.'):'Нет пригодных котировок. Причины указаны ниже.')
+ const info=document.createElement('details'),head=document.createElement('summary')
+ head.textContent='Детали поиска'
+ info.open=!data.found
+ info.append(head)
+ for(const line of ['Запрошенные разделы Duel: '+(data.leagues.join(', ')||'нет'),'Примеры матчей Duel: '+(data.examples.join(' · ')||'нет'),(direct?'Игры Duel.com: ':'Каталог DuelAPI: ')+data.catalog.join(', ')]){
+ const p=document.createElement('p');p.style.overflowWrap='anywhere';p.textContent=line;info.append(p)
+ }
+ const state=document.createElement('b')
+ state.textContent=data.duel>0 && data.expired===data.duel?'DuelAPI отвечает, но нет актуальных матчей.':valid.length?'✓ Сравнение работает. Получены цены обеих площадок.':'Сравнение реальных цен пока не подтверждено.'
+ if(valid.length){state.className='pos';state.textContent='Сравнено матчей '+data.items.filter(m=>m.values?.some(Boolean)).length+' · Положительных комбинаций '+valid.filter(x=>x.profit>0).length}
+ if(valid.length)state.dataset.counter=data.items.filter(m=>m.values?.some(Boolean)).length
+ const empty=document.createElement('p')
+ empty.dataset.empty='1'
+ empty.textContent='Нет свежих сигналов с выбранным порогом.'
+ if($('role').value!=='taker')note.textContent='Условный расчёт мейкера. Сигнал не подтверждает исполнение. '+note.textContent
+ out.append(state,note,info,empty)
+ const lines=[]
+ for(const m of data.items){
+ if(m.error){lines.push({m,error:m.error});continue}
+ m.values.forEach((x,i)=>lines.push({m,x,i,error:x?null:($('role').value==='taker'?'Недостаточно ликвидности':'Нет подходящей цены Post-only или сумма ниже минимума')}))
+ }
+ lines.sort((a,b)=>(b.x?.roi??-Infinity)-(a.x?.roi??-Infinity))
+ for(const {m,x,i,error} of lines){
+ const el=document.createElement('article'),title=document.createElement('b')
+ title.textContent=m.title;el.append(title)
+ if(error){
+ el.append(error)
+ if(m.odds)el.append(document.createElement('br'),'Снимок Duel · '+m.teams.map((t,j)=>t+' × '+m.odds[j]).join(' / ')+' · '+new Date(m.stamp*1000).toLocaleString('ru'))
+ }
+ else{
+ el.dataset.signal=JSON.stringify([m.id,m.teams[i],m.live])
+ el.dataset.roi=x.roi
+ el.dataset.total=x.total
+ el.dataset.expires=Math.min(m.stamp*1000+(m.live?20000:120000),x.bookTime*1000+20000)
+ const n=document.createElement('strong')
+ n.className=x.profit>0?'pos':'neg'
+ n.textContent=(x.role==='maker'?'Мейкер · если исполнится · ':'Тейкер · ')+fmt(x.roi)+'%　'+fmt(x.profit)+' $'
+ el.append(n,document.createElement('br'),'Polymarket · '+m.teams[i]+' × '+fmt(x.shares/(x.pm+x.fee))+' с учётом комиссии · '+fmt(x.pm)+' $ + комиссия '+fmt(x.fee)+' $ · Duel · '+m.teams[1-i]+' × '+m.odds[1-i]+' на '+fmt(x.duel)+' $',document.createElement('br'),(direct?'Снимок Duel.com от ':'Котировка Duel от ')+new Date(m.stamp*1000).toLocaleTimeString('ru'))
+ liquidity(el,x)
+ }
+ out.append(el)
+ }
+ filterResults(true)
+ if(lines.length)out.append('Сверьте правила расчёта, лимиты, комиссии Duel и текущие цены. Результат ориентировочный.')
+ }catch(err){out.textContent=err.message}
+ finally{for(const el of form.elements)el.disabled=false;busy=false;schedule()}
+}
+$('check').onclick=async()=>{
+ const out=$('checks')
+ $('check').disabled=true
+ out.textContent='Проверяю расчёт и стаканы Polymarket…'
+ try{
+ const d=await api('/selfcheck')
+ out.replaceChildren()
+ function line(ok,msg){
+ const el=document.createElement('div')
+ el.className=ok?'pos':'neg'
+ el.textContent=(ok?'✓ ':'⚠ ')+msg
+ out.append(el)
+ }
+ line(d.demo,d.demo?'Тестовый пример прошёл. Из 91,20 $ получаем 100 $ при любом из двух исходов (+8,80 $). Вторая комбинация убыточна.':'Ошибка сопоставления или расчёта тестовой вилки.')
+ line(!!d.match,d.match?'Polymarket · свежие цены обоих исходов получены. '+d.match:d.count?'Свежие цены обоих исходов подтвердить не удалось.':'Нет доступных матчей или ошибка загрузки Polymarket.')
+ out.append('DuelAPI в тесте заменён примером. Для проверки реальных цен выберите Duel.com и нажмите «Найти вилки».')
+ }catch(e){out.textContent='Самопроверка не завершена. '+e.message}
+ finally{$('check').disabled=false}
+}
+</script></html>
