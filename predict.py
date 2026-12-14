@@ -9,30 +9,77 @@ from concurrent.futures import ThreadPoolExecutor
 _worker = ThreadPoolExecutor(1)
 _browser = _page = _runtime = None
 
+class FeedError(ValueError):
+    """Sanitized diagnostic suitable for the dashboard."""
+
+
+def _reason(exc, stage):
+    if isinstance(exc, FeedError):
+        return str(exc)
+    text = str(exc)
+    if 'ERR_CERT' in text:
+        return 'ошибка проверки сертификата TLS'
+    if 'ERR_NAME_NOT_RESOLVED' in text:
+        return 'не удалось определить адрес сервера (DNS)'
+    if 'Executable doesn' in text:
+        return 'браузер Chromium не установлен для пользователя edgeflow'
+    if isinstance(exc, TimeoutError) or 'Timeout' in text:
+        return stage + ' — превышено время ожидания'
+    if 'Failed to fetch' in text:
+        return 'GraphQL недоступен из браузера (сеть или CORS)'
+    return stage + ' — ' + type(exc).__name__
+
+
 def _query(query):
     global _runtime, _browser, _page
-    if not _page or _page.is_closed() or not _browser.is_connected():
-        from playwright.sync_api import sync_playwright
-        if not _runtime:
-            _runtime = sync_playwright().start()
-        if not _browser or not _browser.is_connected():
-            _browser = _runtime.chromium.launch(executable_path=shutil.which('chromium'))
-        page = _browser.new_page()
-        try:
-            page.route('**/*', lambda r: r.continue_() if r.request.resource_type == 'document'
-                       or r.request.url == 'https://graphql.predict.fun/graphql' else r.abort())
-            page.goto('https://predict.fun/markets/esports',wait_until='domcontentloaded',timeout=12000)
-            _page = page
-        except Exception:
-            page.close()
-            raise
-    data = _page.evaluate("""async query => {
-        const res = await fetch('https://graphql.predict.fun/graphql', {
-            method:'POST', headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({query}), signal:AbortSignal.timeout(7000)})
-        return res.json()
-    }""", query)
-    return data['data']
+    stage = 'запуск Chromium'
+    try:
+        if not _page or _page.is_closed() or not _browser.is_connected():
+            from playwright.sync_api import sync_playwright
+            if not _runtime:
+                _runtime = sync_playwright().start()
+            if not _browser or not _browser.is_connected():
+                binary = shutil.which('chromium')
+                options = {'executable_path':binary} if binary else {'channel':'chromium'}
+                _browser = _runtime.chromium.launch(timeout=10000, **options)
+            _page = _browser.new_page()
+            stage = 'страница киберспорта'
+            _page.route('**/*', lambda r: r.continue_() if r.request.resource_type == 'document'
+                        or r.request.url == 'https://graphql.predict.fun/graphql' else r.abort())
+            response = _page.goto('https://predict.fun/markets/esports',wait_until='domcontentloaded',timeout=12000)
+            if response and not response.ok:
+                raise FeedError(f'{stage} — HTTP {response.status}')
+        stage = 'GraphQL'
+        result = _page.evaluate("""async query => {
+            const res = await fetch('https://graphql.predict.fun/graphql', {
+                method:'POST', headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({query}), signal:AbortSignal.timeout(7000)})
+            return {status:res.status, body:res.ok ? await res.json().catch(()=>null) : null}
+        }""", query)
+        if result['status'] != 200:
+            raise FeedError(f"GraphQL — HTTP {result['status']}")
+        body = result['body']
+        if not isinstance(body,dict) or not isinstance(body.get('data'),dict):
+            raise FeedError('GraphQL — ответ без данных')
+        return body['data']
+    except Exception as exc:
+        # A failed navigation or expired page must not poison future polls.
+        if query == SCHEDULE or stage != 'GraphQL':
+            page, _page = _page, None
+            if page:
+                try: page.close()
+                except Exception: pass
+        raise FeedError(_reason(exc,stage)) from exc
+
+
+def _request(query,timeout):
+    pending = _worker.submit(_query,query)
+    try:
+        return pending.result(timeout=timeout)
+    except TimeoutError as exc:
+        pending.cancel()
+        raise FeedError('истекло время ожидания ответа Chromium') from exc
+
 
 SCHEDULE = """
 query Esports {
@@ -75,9 +122,9 @@ def parse(data, now):
 
 def markets():
     try:
-        return parse(_worker.submit(_query,SCHEDULE).result(timeout=24),time.time())
+        return parse(_request(SCHEDULE,40),time.time())
     except Exception as exc:
-        raise ValueError('Predict.fun не вернул расписание. Повторите поиск.') from exc
+        raise FeedError(_reason(exc,'разбор расписания')) from exc
 
 def convert(row, data):
     if str(data['marketId'])!=row['predict']: raise ValueError('Неверный рынок')
@@ -90,5 +137,5 @@ def convert(row, data):
 
 def books(row):
     query = 'query GetOrderbook {market(id:"%s"){orderbook{marketId asks bids updateTimestampMs}}}' % row['predict']
-    data = _worker.submit(_query,query).result(timeout=12)
+    data = _request(query,16)
     return convert(row,data['market']['orderbook'])

@@ -33,3 +33,26 @@ class PredictTests(unittest.TestCase):
         self.assertEqual(match_path('42',desc,cat),'/cs/cs2/cup/alpha-beta-42')
         desc['slug']='bad?path'
         self.assertIsNone(match_path('42',desc,cat))
+
+
+class PredictRecoveryTests(unittest.TestCase):
+    def test_schedule_failure_recreates_page(self):
+        import predict
+        from unittest.mock import patch, MagicMock
+        page=MagicMock()
+        page.is_closed.return_value=False
+        page.evaluate.return_value={'status':503,'body':None}
+        browser=MagicMock()
+        next_page=browser.new_page.return_value
+        next_page.evaluate.return_value={'status':200,'body':{'data':{'ok':True}}}
+        with patch.object(predict,'_page',page),patch.object(predict,'_browser',browser),patch.object(predict,'_runtime',MagicMock()):
+            with self.assertRaisesRegex(predict.FeedError,'HTTP 503'):
+                predict._query(predict.SCHEDULE)
+            page.close.assert_called_once()
+            self.assertIsNone(predict._page)
+            self.assertTrue(predict._query(predict.SCHEDULE)['ok'])
+
+    def test_safe_reason(self):
+        import predict
+        self.assertEqual(predict._reason(Exception('private'),'GraphQL'),'GraphQL — Exception')
+        self.assertIn('TLS',predict._reason(Exception('net::ERR_CERT_AUTHORITY_INVALID'),'page'))

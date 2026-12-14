@@ -16,6 +16,8 @@ feeds = {}
 engines = {}
 lock = threading.Lock()
 checks = ThreadPoolExecutor(4)
+# Keep at most one book request ahead of the schedule on the Playwright thread.
+predict_checks = ThreadPoolExecutor(1)
 
 
 def launch(fn, *args):
@@ -153,6 +155,7 @@ class Engine:
     def __init__(self,venue):
         self.venue=venue
         self.schedule=(0,{})
+        self.catalog_error=''
         self.targets={}
         self.stream={}
         self.http={}
@@ -169,10 +172,13 @@ class Engine:
             try:
                 rows=predict.markets() if self.venue=='predict' else scanner.markets()
                 self.schedule=(time.time(),rows)
+                self.catalog_error=''
                 self.wake.set()
                 time.sleep(30)
             except Exception as exc:
-                logging.warning('%s schedule: %s',self.venue,type(exc).__name__)
+                self.catalog_error=str(exc) if isinstance(exc,predict.FeedError) else 'ошибка расписания ('+type(exc).__name__+')'
+                logging.warning('%s schedule: %s',self.venue,self.catalog_error)
+                self.wake.set()
                 time.sleep(10)
 
     def socket(self):
@@ -207,7 +213,8 @@ class Engine:
             except Exception: books=None
             self.http[k]=(start,books)
             self.wake.set()
-        self.pending[k]=checks.submit(read)
+        pool=predict_checks if self.venue=='predict' else checks
+        self.pending[k]=pool.submit(read)
 
     def run(self):
         states={}
@@ -230,7 +237,11 @@ class Engine:
                         events.update(part)
                     else: warnings.append(('Лайв' if live else 'Прематч')+' Duel ожидает свежую линию.')
                 if now-updated>90 or not events:
-                    self.results={}
+                    if now-updated>90:
+                        reason=self.catalog_error or ('расписание устарело' if updated else 'загружаем расписание')
+                    else:
+                        reason='нет свежей линии Duel'
+                    self.results={p:dict(error=reason) for p in profiles}
                     states={}
                     self.targets={}
                     continue
@@ -338,7 +349,8 @@ def combined(pair,profile):
             break
         time.sleep(.05)
     if not ready:
-        return dict(error='Ожидаем свежие данные Polymarket и Predict.fun. Повторяем подключение.')
+        return dict(error=' · '.join(name+' — '+((snapshots[v] or {}).get('error') or 'загрузка')
+                                    for v,name in [('poly','Polymarket'),('predict','Predict.fun')]))
     result={k:sum(d[k] for d in ready.values()) for k in ('pm','found','checked')}
     result.update(items=[dict(m,venue=v) for v,d in ready.items() for m in d['items']],
                   generated=max(d['generated'] for d in ready.values()),
@@ -352,7 +364,7 @@ def combined(pair,profile):
             result['venues'][v]={k:d[k] for k in ('found','checked','pm','duel','ws')}
             note=d.get('note')
         else:
-            note=(snapshots[v] or {}).get('error') or 'ожидаем свежие данные'
+            note=(snapshots[v] or {}).get('error') or 'обновляем расчёты'
         if note:
             notes.append(f'{name} · {note}')
     result['note']=' · '.join(notes)

@@ -104,3 +104,10 @@ class CombinedScanTest(unittest.TestCase):
     def test_both_unavailable(self):
         with mock.object(rt.time,'sleep'):
             self.assertIn('error',rt.combined({v:self.engine(6) for v in rt.URLS},self.profile))
+
+    def test_one_failed_catalog(self):
+        failed=self.engine()
+        failed.results[self.profile]=dict(error='GraphQL — HTTP 403')
+        data=rt.combined(dict(poly=self.engine(),predict=failed),self.profile)
+        self.assertIn('Predict.fun · GraphQL — HTTP 403',data['note'])
+        self.assertEqual(list(data['venues']),['poly'])
