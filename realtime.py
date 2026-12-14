@@ -156,6 +156,7 @@ class Engine:
         self.venue=venue
         self.schedule=(0,{})
         self.catalog_error=''
+        self.catalog_note=''
         self.targets={}
         self.stream={}
         self.http={}
@@ -170,7 +171,7 @@ class Engine:
     def catalog(self):
         while True:
             try:
-                rows=predict.markets() if self.venue=='predict' else scanner.markets()
+                rows,self.catalog_note=predict.catalog() if self.venue=='predict' else (scanner.markets(),'')
                 self.schedule=(time.time(),rows)
                 self.catalog_error=''
                 self.wake.set()
@@ -205,6 +206,7 @@ class Engine:
             time.sleep(retry)
 
     def refresh(self,k,row,interval):
+        if row.get('wsOnly'): return
         job=self.pending.get(k)
         if job and (not job.done() or time.time()-self.http.get(k,(0,None))[0]<interval): return
         def read():
@@ -229,7 +231,7 @@ class Engine:
                 now=time.time()
                 updated,rows=self.schedule
                 events={}
-                warnings=[]
+                warnings=[self.catalog_note] if self.catalog_note else []
                 snapshot=feeds.copy()
                 for live in (False,True):
                     stamp,part=snapshot.get(live,(0,{}))
@@ -275,7 +277,7 @@ class Engine:
                         row=targets[k]=rows[k]
                         key=(k,m['duelPath'],m['live'])
                         stream=self.stream.get(k)
-                        requested,http=self.http.get(k,(0,None))
+                        requested,http=(0,None) if row.get('wsOnly') else self.http.get(k,(0,None))
                         def timestamp(pair):
                             return min(float(b['timestamp']) for b in pair)/1000 if pair else 0
                         books=stream if timestamp(stream)>=timestamp(http) else http

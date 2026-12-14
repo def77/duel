@@ -1,7 +1,10 @@
 """Public Predict.fun esports schedule and binary match winner books."""
+import json
 import re
 import shutil
 import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 
@@ -50,12 +53,27 @@ def _query(query):
             if response and not response.ok:
                 raise FeedError(f'{stage} — HTTP {response.status}')
         stage = 'GraphQL'
-        result = _page.evaluate("""async query => {
-            const res = await fetch('https://graphql.predict.fun/graphql', {
-                method:'POST', headers:{'Content-Type':'application/json'},
-                body:JSON.stringify({query}), signal:AbortSignal.timeout(7000)})
-            return {status:res.status, body:res.ok ? await res.json().catch(()=>null) : null}
-        }""", query)
+        try:
+            result = _page.evaluate("""async query => {
+                const res = await fetch('https://graphql.predict.fun/graphql', {
+                    method:'POST', headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({query}), signal:AbortSignal.timeout(7000)})
+                return {status:res.status, body:res.ok ? await res.json().catch(()=>null) : null}
+            }""", query)
+        except Exception as exc:
+            if 'Failed to fetch' not in str(exc):
+                raise
+            # Server-side HTTP is independent of the page's CORS policy.
+            stage = 'GraphQL с сервера'
+            request = Request('https://graphql.predict.fun/graphql',
+                              json.dumps({'query':query}).encode(),{'Content-Type':'application/json'})
+            try:
+                with urlopen(request,timeout=6) as response:
+                    result = dict(status=response.status,body=json.load(response))
+            except HTTPError as error:
+                raise FeedError(f'{stage} — HTTP {error.code}') from error
+            except URLError as error:
+                raise FeedError(f'{stage} — {type(error.reason).__name__}') from error
         if result['status'] != 200:
             raise FeedError(f"GraphQL — HTTP {result['status']}")
         body = result['body']
@@ -120,11 +138,80 @@ def parse(data, now):
                              predict=m['id'],tick=10**-m['decimalPrecision'],rate=m['takerFeeBps']/10000)
     return rows
 
-def markets():
+def _page_events(html, live, now):
+    """Read only the public esports query from the Next.js hydration payload."""
+    decoder = json.JSONDecoder()
+    payload = ''.join(decoder.raw_decode(piece)[0]
+                      for piece in html.split('self.__next_f.push([1,')[1:] if piece.startswith('"'))
+    for match in re.finditer(r'\{"dehydratedAt":',payload):
+        query = decoder.raw_decode(payload,match.start())[0]
+        key = query.get('queryKey',[])
+        if key[:2] != ['categories','infinite'] or len(key)<3:
+            continue
+        filters = key[2]
+        expected_live = True if live else None
+        if (filters.get('tags') != ['83'] or filters.get('status') != 'OPEN'
+                or filters.get('isLive') is not expected_live
+                or 'ESPORTS_CS2' not in filters.get('marketVariants',[])):
+            continue
+        state = query['state']
+        if not -5 <= now-state['dataUpdatedAt']/1000 <= 90:
+            raise FeedError('расписание на сайте устарело')
+        return [edge for page in state['data']['pages'] for edge in page['edges']
+                if edge['node'].get('status') == 'OPEN']
+    raise FeedError('нет расписания на странице')
+
+
+def _public_schedule():
+    # Keep navigation on the Playwright worker. Only the first pages are public.
+    if not _browser or not _browser.is_connected():
+        raise FeedError('Chromium недоступен')
+    page = _browser.new_page()
     try:
-        return parse(_request(SCHEDULE,40),time.time())
+        page.route('**/*',lambda r: r.continue_() if r.request.resource_type=='document' else r.abort())
+        def events(live):
+            url = 'https://predict.fun/markets/esports' + ('/live' if live else '')
+            response = page.goto(url,wait_until='domcontentloaded',timeout=6500)
+            if not response.ok:
+                raise FeedError(f'страница — HTTP {response.status}')
+            return _page_events(response.text(),live,time.time())
+        live, upcoming = [], []
+        errors = []
+        for is_live, edges in ((True,live),(False,upcoming)):
+            try:
+                edges.extend(events(is_live))
+            except Exception as exc:
+                errors.append(exc)
+        if errors and not (live or upcoming):
+            raise errors[0]
+        return dict(categories=dict(edges=upcoming+live),live=dict(edges=live))
+    finally:
+        page.close()
+
+
+def catalog():
+    try:
+        data = _request(SCHEDULE,40)
+    except FeedError as failure:
+        pending = _worker.submit(_public_schedule)
+        try:
+            rows = parse(pending.result(timeout=16),time.time())
+            for row in rows.values():
+                row['wsOnly'] = True
+            return rows, f'{failure}. Часть расписания с сайта, цены только по WS без HTTP-проверки.'
+        except Exception as exc:
+            pending.cancel()
+            reason = _reason(exc,'страницы киберспорта')
+            raise FeedError(f'{failure}. Резервный источник — {reason}') from exc
+    try:
+        return parse(data,time.time()), ''
     except Exception as exc:
         raise FeedError(_reason(exc,'разбор расписания')) from exc
+
+
+def markets():
+    return catalog()[0]
+
 
 def convert(row, data):
     if str(data['marketId'])!=row['predict']: raise ValueError('Неверный рынок')
