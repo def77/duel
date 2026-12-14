@@ -58,3 +58,12 @@ aside .hero{margin:10px 0 12px}aside hr{margin:13px 0}aside .stat{margin:10px 0}
  #forkAmount{width:100%;min-width:0}
  #amountReset{padding:0 7px}
 }
+
+#detail button.depth{width:100%;height:auto;min-height:32px;border:1px solid transparent;font-variant-numeric:tabular-nums}
+#detail button.depth:hover,#detail button.depth[aria-pressed=true]{border-color:var(--a);color:var(--a)}
+#detail button.depth[aria-pressed=true]{box-shadow:inset 3px 0 var(--a)}
+.priceModes{margin-top:12px;gap:6px;flex-wrap:wrap}
+.priceModes button{height:34px;padding:0 10px;font-size:12px}
+.priceModes button[aria-pressed=true]{background:#153b34;border-color:var(--a);color:var(--a)}
+.depthResult{margin:12px 0;font-size:13px;flex-wrap:wrap;gap:6px}
+@media(max-width:650px){#detail button.depth{min-height:40px}}
