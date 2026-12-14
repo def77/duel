@@ -67,17 +67,20 @@ function freshness(r){
  const age=t=>seconds(now-t*1000)
  return '<div class="freshness"><span class="'+(confirmed(r)&&!r.archived?'green':'')+'">'+stateLabel(r)+'</span><span>'+venueName(r.venue)+' '+(r.transport||'')+' '+age(r.x.bookTime)+' · Duel '+age(r.stamp)+'</span></div>'
 }
-let dialogKey='',lastArchive=0,dialogRow,customAmount=false
+let dialogKey='',lastArchive=0,dialogRow,customAmount=false,bookPrice=null,through=false
 
 // Size the selected direction against the current book, independent of scanner settings.
-function sizeOrder(r,amount,maker){
+function sizeOrder(r,amount,maker,price=null,cumulative=false){
  const x=r.x, cap=+r.limit>0?+r.limit*r.odds:Infinity
  let shares=0,pm=0,fee=0,worstAsk=0
  if(maker){
-  shares=Math.floor(Math.min(amount/(x.avg+1/r.odds),cap)*100+1e-9)/100
-  pm=shares*x.avg
+  const bid=price??x.avg
+  if(bid>=x.bestAsk||!x.bids.some(([p])=>price===null||p===bid))return null
+  shares=Math.floor(Math.min(amount/(bid+1/r.odds),cap)*100+1e-9)/100
+  pm=shares*bid
  }else{
   for(const [p,n] of x.asks){
+   if(price!==null&&(cumulative?p>price:p!==price))continue
    if(!(p>0&&p<1&&n>0))continue
    const f=x.feeRate*(r.venue==='predict'?Math.min(p,1-p):p*(1-p))
    const left=amount-pm-fee-shares/r.odds
@@ -92,11 +95,12 @@ function sizeOrder(r,amount,maker){
  return {shares,pm,fee,duel,total,avg,profit:shares-total,roi:100*(shares/total-1),
          bestAsk:x.bestAsk,worstAsk,slippage:worstAsk?avg-x.bestAsk:0}
 }
-function resizeOrder(r,amount){
- const maker=r.x.role==='maker',sized=sizeOrder(r,amount,maker)
+function resizeOrder(r,amount,price=null,cumulative=false){
+ const maker=r.x.role==='maker',sized=sizeOrder(r,amount,maker,price,cumulative)
  if(!sized)return null
  const x={...r.x,...sized,state:null,since:null,verifiedUntil:null}
  if(maker){
+  if(price!==null)x.queued=x.bids.reduce((sum,[p,n])=>sum+(p===price?n:0),0)
   const taker=sizeOrder(r,amount,false)
   x.takerRoi=taker?.roi;x.takerTotal=taker?.total
  }
@@ -105,10 +109,10 @@ function resizeOrder(r,amount){
   const limited=+r.limit>0&&+r.limit-x.duel<.01
   notice=(limited?'Лимит Duel':'Доступный объём в стакане')+' ограничивает сумму до '+cash(x.total)+'.'
  }
- return {...r,x,manual:amount,notice}
+ return {...r,x,manual:amount,notice,price,cumulative}
 }
 function openCalculation(r){
- dialogKey=r.key;dialogRow=r;customAmount=false
+ dialogKey=r.key;dialogRow=r;customAmount=false;bookPrice=null;through=false
  const box=$('detail')
  box.innerHTML=detail(r,true)
  if(r.x.feeRate!=null){
@@ -120,7 +124,7 @@ function openCalculation(r){
   field.onfocus=()=>field.select()
   field.oninput=()=>{customAmount=true;updateDetail(dialogRow)}
   field.onkeydown=e=>{if(e.key==='Enter')field.blur()}
-  $('amountReset').onclick=()=>{customAmount=false;field.blur();updateDetail(dialogRow)}
+  $('amountReset').onclick=()=>{customAmount=false;bookPrice=null;through=false;field.blur();updateDetail(dialogRow)}
  }
  openDialog('detail')
 }
@@ -130,29 +134,56 @@ function updateDetail(r){
  if(!field)return
  let message='',shown=r
  if(!r)message='Котировка временно недоступна. Ждём обновления.'
- else if(customAmount){
+ else if(customAmount||bookPrice!==null){
   const raw=field.value.trim().replace(',','.'),amount=Number(raw)
   if(!/^\d+([.]\d{0,2})?$/.test(raw)||amount<1||amount>1000000)
    message='Введите от $1 до $1 000 000, до двух знаков после запятой.'
   else{
-   shown=resizeOrder(r,amount)
-   if(!shown)message='Суммы или доступного объёма недостаточно для минимальной заявки.'
+   shown=resizeOrder(r,amount,bookPrice,through)
+   if(!shown){
+    const levels=r.x.role==='maker'?r.x.bids:r.x.asks
+    const available=levels.some(([p])=>through?p<=bookPrice:p===bookPrice)
+    message=bookPrice!==null&&!available?'По выбранной цене нет заявок. Выберите другой уровень.':'Суммы или доступного объёма недостаточно для минимальной заявки.'
+   }
   }
  }else if(document.activeElement!==field)field.value=fmt(r.x.total)
  field.setAttribute('aria-invalid',String(!!message))
  $('amountMessage').textContent=message
  box.classList.toggle('amountInvalid',!!message)
- if(message)return
+ if(message){
+  if(r&&bookPrice!==null){
+   const params=box.querySelector('.params')
+   params.innerHTML=depthPanel(r,true)
+   params.style.visibility='visible'
+  }else box.querySelector('.params').style.visibility=''
+  return
+ }
  // Preserve the actual input node, caret, keyboard and scroll during live updates.
  const scroll=box.scrollTop
+ const focused=document.activeElement?.dataset
  const fragment=document.createElement('template')
  fragment.innerHTML=detail(shown,true,true)
  for(const cls of ['.summary','.params'])box.querySelector(cls).replaceWith(fragment.content.querySelector(cls))
+ if(focused?.price)box.querySelector('[data-price="'+focused.price+'"]')?.focus({preventScroll:true})
+ if(focused?.priceMode)box.querySelector('[data-price-mode="'+focused.priceMode+'"]')?.focus({preventScroll:true})
  box.scrollTop=scroll
+}
+function depthPanel(r,unavailable=false){
+ const maker=r.x.role==='maker',levels=(maker?r.x.bids:r.x.asks)||[]
+ const max=Math.max(...levels.map(a=>a[1]),1)
+ const enabled=r.x.feeRate!=null
+ const selected=bookPrice!==null&&enabled
+ const controls=selected?'<div class="priceModes flex">'+
+  '<button data-price-mode="exact" aria-pressed="'+!through+'">'+(maker?'Заявка по ':'Только ')+cent(bookPrice)+'</button>'+
+  (maker?'':'<button data-price-mode="through" aria-pressed="'+through+'">До '+cent(bookPrice)+'</button>')+
+  '<button data-price-mode="auto">Авто</button></div>':''
+ const hint=!enabled?'Цена и количество долей':!selected?'Нажмите на цену для пересчёта вилки.':maker?'Объём на уровне показывает очередь заявок.':through?'Покупка от лучшей цены до выбранной включительно.':'Расчёт только по выбранной цене. При исполнении возможна цена лучше.'
+ const preview=selected&&unavailable?'<p class="sizeWarning">Нет объёма для расчёта. Выберите другую цену или нажмите «Авто».</p>':selected?'<div class="depthResult flex between"><span>'+cent(r.x.avg)+' × '+fmt(r.x.shares)+' долей</span><b class="'+(r.x.profit>0?'green':'red')+'">'+pct(r.x.roi)+' · '+(r.x.profit<0?'−':'+')+cash(Math.abs(r.x.profit))+'</b></div>':''
+ return '<h2>Стакан · '+(maker?'покупки':'продажи')+'</h2>'+controls+'<p>'+hint+'</p>'+preview+
+  levels.slice(0,8).map(([v,n])=>'<button type="button" class="depth flex between" '+(enabled?'data-price="'+Number(v)+'"':'disabled')+' aria-pressed="'+(bookPrice===v)+'" style="--n:'+n/max*100+'%"><span>'+cent(v)+'</span><b>'+fmt(n)+'</b></button>').join('')
 }
 function detail(r,expanded=false,bodyOnly=false){
  const x=r.x,maker=x.role==='maker',color=x.roi>0?'green':'red'
- const levels=(maker?x.bids:x.asks)||[],max=Math.max(...levels.map(a=>a[1]),1)
  const warning=maker?'При полном исполнении заявки. Цена на Duel может измениться.':'Объём ограничен стаканом. Сверьте правила расчёта на обеих площадках.'
  const header='<div class="flex between"><span class="tiny">Расчёт · '+role(r)+(r.role==='improve'?' +1 шаг':'')+'</span><button class="'+(expanded?'close':'plain')+'" '+(expanded?'':'data-expand')+' title="'+(expanded?'Закрыть':'Развернуть')+'">'+icon(expanded?'x':'expand')+'</button></div>'
  return (bodyOnly?'':header)+
@@ -166,8 +197,7 @@ function detail(r,expanded=false,bodyOnly=false){
  '<p class="hint">'+warning+'</p></div>'+
  (expanded?'<div class="params"><hr><h2>Параметры заявки</h2>'+stat('Площадка Duel · лимит',r.limit?cash(+r.limit):'Неизвестен')+
  (maker?stat('Лучшая покупка / продажа',cent(x.bid)+' / '+cent(x.bestAsk))+stat('Тейкер на том же снимке',x.takerRoi==null?'Нет объёма':pct(x.takerRoi)+' на '+cash(x.takerTotal)):stat('Лучшая / последняя цена',cent(x.bestAsk)+' / '+cent(x.worstAsk))+(r.manual?stat('Запрошено',cash(r.manual))+stat('Использовано',cash(x.total)):stat('Объём при пороге '+x.threshold+'%',cash(x.capacity))+stat('При расходе '+cash(x.fullTotal),pct(x.fullRoi))))+
- '<hr><h2>Стакан · '+(maker?'покупки':'продажи')+'</h2><p>Цена и количество долей · до 8 лучших уровней</p>'+
- levels.slice(0,8).map(([v,n])=>'<div class="depth flex between" style="--n:'+n/max*100+'%">'+cent(v)+'<b>'+fmt(n)+'</b></div>').join('')+
+ '<hr>'+depthPanel(r)+
  '<p>'+esc(r.title)+'</p></div>':
  '<button class="primary wide" data-expand>'+icon('calculator')+'Открыть расчёт</button>')
 }
@@ -274,6 +304,14 @@ document.addEventListener('click',e=>{
  const el=e.target.closest('button')
  if(!el)return
  const d=el.dataset
+ if(d.price!=null||d.priceMode){
+  if(!dialogRow)return
+  if(d.price!=null)bookPrice=+d.price===bookPrice?null:+d.price
+  if(d.priceMode==='auto')bookPrice=null
+  through=bookPrice!==null&&(d.priceMode?d.priceMode==='through':through)
+  updateDetail(dialogRow)
+  return
+ }
  if(d.tab){
   tab=d.tab;selected='';mode='all';sort=tab==='history'?'time':'roi';dir=-1;render()
  }else if(d.mode){mode=d.mode;render()}
