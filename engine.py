@@ -526,6 +526,11 @@ async def run(request):
     except Exception as e:
         print(str(e)[:150])
         return json.dumps(dict(error='Расписание Polymarket недоступно.'))
+    # On a cold start the first complete Duel snapshot may lag the schedule.
+    for _ in range(60):
+        if any(time.time()-t<(5 if phase else 12) and rows_for_phase
+               for phase,(t,rows_for_phase) in feeds.items()): break
+        await asyncio.sleep(.2)
     events={}
     warnings=[]
     for phase in (False,True):
@@ -534,7 +539,7 @@ async def run(request):
         else: warnings.append(('Лайв' if phase else 'Прематч')+' Duel ожидает данные.')
     if not events:
         states.clear()
-        return json.dumps(dict(error='Подключение к линии Duel…'))
+        return json.dumps(dict(error='Duel не вернул свежую линию. Повторяем подключение…'))
     budget=float(q['budget'])
     threshold=float(q['threshold'] or 0)
     limit=float(q['limit']) if q['limit'] else None
