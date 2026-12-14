@@ -306,12 +306,15 @@ class Engine:
                 time.sleep(1)
             time.sleep(.12)
 
-    def read(self,profile):
+    def request(self,profile):
         with self.guard:
             self.profiles.pop(profile,None)
             self.profiles[profile]=True
             if len(self.profiles)>6: self.profiles.pop(next(iter(self.profiles)))
         self.wake.set()
+
+    def read(self,profile):
+        self.request(profile)
         for _ in range(70):
             data=self.results.get(profile)
             if data and (data.get('error') or time.time()-data['generated']<3):
@@ -322,14 +325,52 @@ class Engine:
         return dict(error='Ожидаем свежие данные площадок. Повторяем подключение.')
 
 
+def combined(pair,profile):
+    # Both engines continuously reprice the same profile. Never wait for a slow
+    # exchange when the other already has a fresh snapshot.
+    for engine in pair.values():
+        engine.request(profile)
+    for _ in range(20):
+        now=time.time()
+        snapshots={v:e.results.get(profile) for v,e in pair.items()}
+        ready={v:d for v,d in snapshots.items() if d and not d.get('error') and now-d['generated']<3}
+        if ready or all(d and d.get('error') for d in snapshots.values()):
+            break
+        time.sleep(.05)
+    if not ready:
+        return dict(error='Ожидаем свежие данные Polymarket и Predict.fun. Повторяем подключение.')
+    result={k:sum(d[k] for d in ready.values()) for k in ('pm','found','checked')}
+    result.update(items=[dict(m,venue=v) for v,d in ready.items() for m in d['items']],
+                  generated=max(d['generated'] for d in ready.values()),
+                  ws=all(d['ws'] for d in ready.values()),
+                  leagues=list(dict.fromkeys(l for d in ready.values() for l in d['leagues'])),
+                  venues={})
+    notes=[]
+    for v,name in [('poly','Polymarket'),('predict','Predict.fun')]:
+        d=ready.get(v)
+        if d:
+            result['venues'][v]={k:d[k] for k in ('found','checked','pm','duel','ws')}
+            note=d.get('note')
+        else:
+            note=(snapshots[v] or {}).get('error') or 'ожидаем свежие данные'
+        if note:
+            notes.append(f'{name} · {note}')
+    result['note']=' · '.join(notes)
+    return result
+
+
 def scan(venue,budget,threshold,limit,role,game,mode):
     if not 1<=budget<=1000000 or mode not in ('','0','1') or game not in ('all',*direct.SPORTS.values()):
         raise ValueError('Проверьте параметры сканера.')
     with lock:
         if not engines:
             for live in (False,True): launch(follow,live)
-        if venue not in engines: engines[venue]=Engine(venue)
-    return engines[venue].read((budget,threshold,limit,role,game,mode))
+        selected={}
+        for v in (URLS if venue=='both' else [venue]):
+            if v not in engines: engines[v]=Engine(v)
+            selected[v]=engines[v]
+    profile=(budget,threshold,limit,role,game,mode)
+    return combined(selected,profile) if venue=='both' else selected[venue].read(profile)
 
 
 def start():

@@ -79,3 +79,10 @@ aside .hero{margin:10px 0 12px}aside hr{margin:13px 0}aside .stat{margin:10px 0}
 .used .fillQty{color:var(--a)}
 #detail.amountInvalid .params:empty{display:none}
 button.editTotal{justify-content:space-between}
+
+#rows[data-venue="both"] .tr>:nth-child(3):before{content:none}
+#rows .exchange{display:block;color:var(--mute);font-size:10px;margin-bottom:3px}
+@media(max-width:720px){
+ #rows[data-venue="both"] .tr{grid-template-columns:minmax(0,1fr) 62px 42px 61px}
+ #rows .exchange{font-size:9px}
+}

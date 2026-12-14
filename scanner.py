@@ -225,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
                 return compare(row,odds,budget,threshold,limit,role)
             if q.get('direct') is True:
                 venue=q.get('venue','poly')
-                if venue not in ('poly','predict'): raise ValueError('Выберите площадку')
+                if venue not in ('poly','predict') and not (venue=='both' and q.get('stream') is True): raise ValueError('Выберите площадку')
                 if q.get('stream') is True:
                     import realtime
                     data=realtime.scan(venue,float(q['budget']),threshold,limit,role,q['game'],q['mode'])

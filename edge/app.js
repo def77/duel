@@ -17,8 +17,9 @@ function save(k,v){try{localStorage.setItem('edge-'+k,JSON.stringify(v))}catch{$
 let prefs=getSaved('prefs',{bank:100,threshold:0,minSize:0,limit:''})
 let archive=getSaved('history',[]),current=[],visible=[],last=null,selected='',tab='scan',mode='all',sort='roi',dir=-1
 let paused=false,busy=false,next=0,generation=0,previous=new Set(),sound=false,ctx,failed=false
-$('venue').value=getSaved('venue','poly')==='predict'?'predict':'poly'
-const venueName=v=>v==='predict'?'Predict.fun':'Polymarket'
+const venueChoice=getSaved('venueMode','both')
+if([...$('venue').options].some(o=>o.value===venueChoice))$('venue').value=venueChoice
+const venueName=v=>v==='both'?'Обе площадки':v==='predict'?'Predict.fun':'Polymarket'
 function matchLinks(r){
  const base=r.venue==='predict'?'https://predict.fun/market/':'https://polymarket.com/event/'
  const link=(url,label)=>'<a target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+label+' ↗</a>'
@@ -218,9 +219,10 @@ function detail(r,expanded=false,bodyOnly=false){
 function render(){
  const venue=$('venue').value
  $('rows').dataset.venue=venue
- $('venueColumn').textContent=$('venueFooter').textContent=venueName(venue)
+ $('venueColumn').textContent=venue==='both'?'Площадка':venueName(venue)
+ $('venueFooter').textContent=venue==='both'?'Polymarket / Predict.fun':venueName(venue)
  const query=$('query').value.toLowerCase().trim()
- const list=(tab==='history'?archive:current).filter(r=>(r.venue||'poly')===venue&&(tab!=='alerts'||signal(r)&&!stale(r))&&($('game').value==='all'||r.code===$('game').value)&&r.title.toLowerCase().includes(query))
+ const list=(tab==='history'?archive:current).filter(r=>(venue==='both'||(r.venue||'poly')===venue)&&(tab!=='alerts'||signal(r)&&!stale(r))&&($('game').value==='all'||r.code===$('game').value)&&r.title.toLowerCase().includes(query))
  visible=list.filter(r=>mode==='all'||(mode==='live')===r.live)
  if(sort!=='time')visible.sort((a,b)=>dir*(a.x[sort]-b.x[sort]))
  const n= current.filter(r=>signal(r)&&!stale(r)).length
@@ -228,7 +230,7 @@ function render(){
  $('heading').textContent=names[tab]
  $('line').textContent=tab==='scan'?'Линия матчей':tab==='history'?'Последние расчёты':'По заданному порогу'
  $('when').textContent=tab==='history'?'Снимок':'Старт'
- $('counts').textContent=tab==='history'?'До 120 записей в этом браузере':last?'Совпадений '+last.found+' · Проверено '+last.checked:'Поиск по двум площадкам'
+ $('counts').textContent=tab==='history'?'До 120 записей в этом браузере':last?.venues?['poly','predict'].map(v=>venueName(v)+' '+(last.venues[v]?.found??'…')).join(' · '):last?'Совпадений '+last.found+' · Проверено '+last.checked:'Поиск по двум площадкам'
  $('more').textContent=tab==='history'?'Очистить':'Детали поиска'
  for(const el of document.querySelectorAll('[data-tab]'))el.classList.toggle('chosen',el.dataset.tab===tab)
  for(const el of document.querySelectorAll('[data-mode]')){
@@ -242,7 +244,7 @@ function render(){
  const active=visible.find(r=>r.key===selected)
  $('rows').innerHTML=visible.map((r,j)=>{
   let old=stale(r),t=tab==='history'?time(r.at,true):r.live?'LIVE':time(r.start)
-  return '<button class="tr '+(r.key===selected?'active':'')+'" data-index="'+j+'" title="'+esc(r.title)+'"><span class="team flex">'+game(r.code)+'<div><b>'+esc(rowName(r))+'</b><small>'+t+(tab==='history'?' · '+date(r.at):r.live?'':' · '+date(r.start))+' · '+role(r)+'</small><small class="life '+(confirmed(r)?'green':'')+'">'+stateLabel(r)+'</small></div></span><span class="'+(t==='LIVE'?'live':'muted')+'">'+(t==='LIVE'?'● ':'')+t+(tab==='history'?'<small class="subdate">'+date(r.at)+' · '+role(r)+'</small>':r.live?'':'<small class="subdate">'+date(r.start)+'</small>')+'</span><span>'+fmt(r.x.shares/(r.x.pm+r.x.fee))+'</span><span>'+fmt(r.odds)+'</span><span>'+cash(r.x.total)+'</span><strong class="'+(old?'old':r.x.roi>0?'green':'red')+'">'+pct(r.x.roi)+(old?' *':'')+'</strong>'+icon('chevron-right')+'</button>'
+  return '<button class="tr '+(r.key===selected?'active':'')+'" data-index="'+j+'" title="'+esc(r.title)+'"><span class="team flex">'+game(r.code)+'<div><b>'+esc(rowName(r))+'</b><small>'+t+(tab==='history'?' · '+date(r.at):r.live?'':' · '+date(r.start))+' · '+role(r)+'</small><small class="life '+(confirmed(r)?'green':'')+'">'+stateLabel(r)+'</small></div></span><span class="'+(t==='LIVE'?'live':'muted')+'">'+(t==='LIVE'?'● ':'')+t+(tab==='history'?'<small class="subdate">'+date(r.at)+' · '+role(r)+'</small>':r.live?'':'<small class="subdate">'+date(r.start)+'</small>')+'</span><span>'+(venue==='both'?'<small class="exchange">'+venueName(r.venue)+'</small>':'')+fmt(r.x.shares/(r.x.pm+r.x.fee))+'</span><span>'+fmt(r.odds)+'</span><span>'+cash(r.x.total)+'</span><strong class="'+(old?'old':r.x.roi>0?'green':'red')+'">'+pct(r.x.roi)+(old?' *':'')+'</strong>'+icon('chevron-right')+'</button>'
  }).join('')||'<div class="empty">'+(busy?'Сверяем матчи и цены…':tab==='history'?'История пока пуста':tab==='alerts'?'Свежих сигналов по порогу нет':'Нет подходящих расчётов. Проверьте фильтры и детали поиска.')+'</div>'
  $('side').innerHTML=active?detail(active):'<div class="empty">'+icon('calculator')+'<p>Выберите матч для расчёта</p></div>'
  if($('detail').open&&tab!=='history')updateDetail(current.find(r=>r.key===dialogKey))
@@ -285,7 +287,7 @@ async function scan(){
    if(m.error)continue
    m.values.forEach((x,i)=>{
     if(!x)return
-    const venue=$('venue').value,key=[venue,m.id,i,role].join('-')
+    const venue=m.venue||$('venue').value,key=[venue,m.id,i,role].join('-')
     result.push({key,venue,transport:m.transport,stamp:m.stamp,duelPath:m.duelPath,x,at,role,limit:prefs.limit,code:m.slug.split('-')[0],slug:m.slug,title:m.title,format:m.title.match(/BO\d+/i)?.[0]||'Серия',pm:m.teams[i],du:m.teams[1-i],odds:m.odds[1-i],live:m.live,start:m.start*1000,until:Math.min(x.bookTime*1000+20000,m.stamp*1000+(m.live?5000:12000),m.live?Infinity:m.start*1000)})
    })
   }
@@ -306,7 +308,7 @@ async function scan(){
   }
   last=data;failed=false
   $('notice').textContent=data.note||''
-  $('time').textContent=(data.ws?'WS':'HTTP')+' · '+time(data.generated*1000,true)
+  $('time').textContent=(data.venues?Object.values(data.venues).map(d=>d.ws?'WS':'HTTP').join(' / '):data.ws?'WS':'HTTP')+' · '+time(data.generated*1000,true)
  }catch(e){
   if(gen===generation){failed=true;current=[];last=null;$('notice').textContent=e.message.includes('JSON')?'Сервис временно недоступен. Повторите поиск.':e.message}
  }finally{
@@ -352,9 +354,9 @@ document.addEventListener('click',e=>{
    return
   }
   openDialog('info','<div class="flex between"><h2>Детали поиска</h2><button class="close">'+icon('x')+'</button></div>'+
-  (last?stat(venueName($('venue').value),last.pm)+stat('Duel.com',last.duel)+stat('Совпало матчей',last.found)+stat('Проверено',last.checked)+
-  '<p>'+esc(last.leagues.join(' · '))+'</p>'+last.items.map(m=>'<p>'+esc(m.title)+(m.error?'<br>'+esc(m.error):'')+'</p>'+matchLinks({...m,venue:$('venue').value})).join(''):'<p>Пока нет данных.</p>')+
-  '<p>Подтверждение требует новой линии Duel и повторной проверки цены и объёма в стакане. Время рядом со статусом показывает, сколько держится доходность выше порога. Для мейкера исполнение не гарантировано.</p><p>В каждой строке первая команда относится к '+venueName($('venue').value)+', вторая к Duel. Для одного матча возможны два направления. Звёздочка означает, что срок действия цены истёк.</p><a href="/edge/classic.html">Ручной расчёт, диагностика и DuelAPI ↗</a>')
+  (last?(last.venues?Object.entries(last.venues).map(([v,d])=>stat(venueName(v)+' × Duel · совпало',d.found+' / '+d.pm)).join(''):stat(venueName($('venue').value),last.pm)+stat('Duel.com',last.duel))+stat('Совпадений',last.found)+stat('Проверено',last.checked)+
+  '<p>'+esc(last.leagues.join(' · '))+'</p>'+last.items.map(m=>'<p>'+esc(m.title)+(m.error?'<br>'+esc(m.error):'')+'</p>'+matchLinks({...m,venue:m.venue||$('venue').value})).join(''):'<p>Пока нет данных.</p>')+
+  '<p>Подтверждение требует новой линии Duel и повторной проверки цены и объёма в стакане. Время рядом со статусом показывает, сколько держится доходность выше порога. Для мейкера исполнение не гарантировано.</p><p>В каждой строке первая команда относится к '+($('venue').value==='both'?'указанной площадке':venueName($('venue').value))+', вторая к Duel. Для одного матча возможны два направления. Звёздочка означает, что срок действия цены истёк.</p><a href="/edge/classic.html">Ручной расчёт, диагностика и DuelAPI ↗</a>')
  }
 })
 $('prefs').onsubmit=e=>{
@@ -374,7 +376,7 @@ $('query').oninput=render
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!document.querySelector('dialog[open]')&&e.target.tagName!=='INPUT'){e.preventDefault();$('query').focus()}})
 for(const [id,key] of [['roiSort','roi'],['volSort','total']])$(id).onclick=()=>{dir=sort===key?-dir:-1;sort=key;render()}
 $('role').onchange=()=>{save('role',$('role').value);reset()}
-$('venue').onchange=()=>{save('venue',$('venue').value);reset()}
+$('venue').onchange=()=>{save('venueMode',$('venue').value);reset()}
 $('game').onchange=reset
 $('refresh').onclick=scan
 $('toggle').onclick=()=>{paused=!paused;labels();if(!paused)scan()}

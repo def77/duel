@@ -74,3 +74,33 @@ class VerificationTest(unittest.TestCase):
     def test_maker_is_never_confirmed(self):
         self.assertEqual(self.check(103,103,102,role='maker')['state'],'maker')
         self.assertFalse(self.old)
+
+
+class CombinedScanTest(unittest.TestCase):
+    profile=(100,0,None,'taker','all','')
+
+    def engine(self,age=0):
+        with mock.object(rt,'launch'):
+            engine=rt.Engine('test')
+        engine.results[self.profile]=dict(generated=rt.time.time()-age,items=[dict(id='same')],
+            found=1,checked=1,pm=3,duel=7,ws=True,leagues=['cs2'])
+        return engine
+
+    def test_both_independent_rows(self):
+        pair={v:self.engine() for v in rt.URLS}
+        data=rt.combined(pair,self.profile)
+        self.assertEqual([m['venue'] for m in data['items']],['poly','predict'])
+        self.assertEqual(data['found'],2)
+        for e in pair.values():
+            self.assertIn(self.profile,e.profiles)
+            self.assertNotIn('venue',e.results[self.profile]['items'][0])
+
+    def test_stale_exchange_does_not_block(self):
+        with mock.object(rt.time,'sleep',side_effect=AssertionError):
+            data=rt.combined(dict(poly=self.engine(10),predict=self.engine()),self.profile)
+        self.assertEqual(data['items'],[dict(id='same',venue='predict')])
+        self.assertIn('Polymarket',data['note'])
+
+    def test_both_unavailable(self):
+        with mock.object(rt.time,'sleep'):
+            self.assertIn('error',rt.combined({v:self.engine(6) for v in rt.URLS},self.profile))
