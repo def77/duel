@@ -55,6 +55,7 @@ const seconds=t=>Math.max(0,Math.floor(t/1000))+' с'
 function stateLabel(r){
  if(r.archived)return 'Архив'
  if(stale(r))return 'Устарела'
+ if(r.manual)return r.x.role==='maker'?'Расчёт мейкера':'Расчёт без подтверждения'
  if(r.x.role==='maker')return 'Мейкер'
  if(r.x.state==='gone')return 'Исчезла'
  if(!r.x.since)return ''
@@ -66,21 +67,105 @@ function freshness(r){
  const age=t=>seconds(now-t*1000)
  return '<div class="freshness"><span class="'+(confirmed(r)&&!r.archived?'green':'')+'">'+stateLabel(r)+'</span><span>'+venueName(r.venue)+' '+(r.transport||'')+' '+age(r.x.bookTime)+' · Duel '+age(r.stamp)+'</span></div>'
 }
-let dialogKey='',lastArchive=0
-function detail(r,expanded=false){
+let dialogKey='',lastArchive=0,dialogRow,customAmount=false
+
+// Size the selected direction against the current book, independent of scanner settings.
+function sizeOrder(r,amount,maker){
+ const x=r.x, cap=+r.limit>0?+r.limit*r.odds:Infinity
+ let shares=0,pm=0,fee=0,worstAsk=0
+ if(maker){
+  shares=Math.floor(Math.min(amount/(x.avg+1/r.odds),cap)*100+1e-9)/100
+  pm=shares*x.avg
+ }else{
+  for(const [p,n] of x.asks){
+   if(!(p>0&&p<1&&n>0))continue
+   const f=x.feeRate*(r.venue==='predict'?Math.min(p,1-p):p*(1-p))
+   const left=amount-pm-fee-shares/r.odds
+   const take=Math.min(n,cap-shares,left/(p+f+1/r.odds))
+   if(take<=1e-10)break
+   shares+=take;pm+=take*p;fee+=take*f;worstAsk=p
+   if(take<n)break
+  }
+ }
+ if(!shares||shares+1e-9<x.minimum||((!maker||r.venue==='predict')&&pm<1-1e-9))return null
+ const duel=shares/r.odds,total=pm+fee+duel,avg=pm/shares
+ return {shares,pm,fee,duel,total,avg,profit:shares-total,roi:100*(shares/total-1),
+         bestAsk:x.bestAsk,worstAsk,slippage:worstAsk?avg-x.bestAsk:0}
+}
+function resizeOrder(r,amount){
+ const maker=r.x.role==='maker',sized=sizeOrder(r,amount,maker)
+ if(!sized)return null
+ const x={...r.x,...sized,state:null,since:null,verifiedUntil:null}
+ if(maker){
+  const taker=sizeOrder(r,amount,false)
+  x.takerRoi=taker?.roi;x.takerTotal=taker?.total
+ }
+ let notice=''
+ if(amount-x.total>(maker ? .02 : .005)){
+  const limited=+r.limit>0&&+r.limit-x.duel<.01
+  notice=(limited?'Лимит Duel':'Доступный объём в стакане')+' ограничивает сумму до '+cash(x.total)+'.'
+ }
+ return {...r,x,manual:amount,notice}
+}
+function openCalculation(r){
+ dialogKey=r.key;dialogRow=r;customAmount=false
+ const box=$('detail')
+ box.innerHTML=detail(r,true)
+ if(r.x.feeRate!=null){
+  box.firstElementChild.insertAdjacentHTML('beforeend',
+   '<div class="amountEdit"><label for="forkAmount">Сумма вилки</label><div class="amountBox"><span>$</span><input id="forkAmount" type="text" inputmode="decimal" autocomplete="off" maxlength="12" aria-describedby="amountMessage"></div><button type="button" id="amountReset">Сбросить</button></div>')
+  box.firstElementChild.insertAdjacentHTML('afterend','<div id="amountMessage" role="status"></div>')
+  const field=$('forkAmount')
+  field.value=fmt(r.x.total)
+  field.onfocus=()=>field.select()
+  field.oninput=()=>{customAmount=true;updateDetail(dialogRow)}
+  field.onkeydown=e=>{if(e.key==='Enter')field.blur()}
+  $('amountReset').onclick=()=>{customAmount=false;field.blur();updateDetail(dialogRow)}
+ }
+ openDialog('detail')
+}
+function updateDetail(r){
+ dialogRow=r
+ const box=$('detail'),field=$('forkAmount')
+ if(!field)return
+ let message='',shown=r
+ if(!r)message='Котировка временно недоступна. Ждём обновления.'
+ else if(customAmount){
+  const raw=field.value.trim().replace(',','.'),amount=Number(raw)
+  if(!/^\d+([.]\d{0,2})?$/.test(raw)||amount<1||amount>1000000)
+   message='Введите от $1 до $1 000 000, до двух знаков после запятой.'
+  else{
+   shown=resizeOrder(r,amount)
+   if(!shown)message='Суммы или доступного объёма недостаточно для минимальной заявки.'
+  }
+ }else if(document.activeElement!==field)field.value=fmt(r.x.total)
+ field.setAttribute('aria-invalid',String(!!message))
+ $('amountMessage').textContent=message
+ box.classList.toggle('amountInvalid',!!message)
+ if(message)return
+ // Preserve the actual input node, caret, keyboard and scroll during live updates.
+ const scroll=box.scrollTop
+ const fragment=document.createElement('template')
+ fragment.innerHTML=detail(shown,true,true)
+ for(const cls of ['.summary','.params'])box.querySelector(cls).replaceWith(fragment.content.querySelector(cls))
+ box.scrollTop=scroll
+}
+function detail(r,expanded=false,bodyOnly=false){
  const x=r.x,maker=x.role==='maker',color=x.roi>0?'green':'red'
  const levels=(maker?x.bids:x.asks)||[],max=Math.max(...levels.map(a=>a[1]),1)
  const warning=maker?'При полном исполнении заявки. Цена на Duel может измениться.':'Объём ограничен стаканом. Сверьте правила расчёта на обеих площадках.'
- return '<div class="flex between"><span class="tiny">Расчёт · '+role(r)+(r.role==='improve'?' +1 шаг':'')+'</span><button class="'+(expanded?'close':'plain')+'" '+(expanded?'':'data-expand')+' title="'+(expanded?'Закрыть':'Развернуть')+'">'+icon(expanded?'x':'expand')+'</button></div>'+
+ const header='<div class="flex between"><span class="tiny">Расчёт · '+role(r)+(r.role==='improve'?' +1 шаг':'')+'</span><button class="'+(expanded?'close':'plain')+'" '+(expanded?'':'data-expand')+' title="'+(expanded?'Закрыть':'Развернуть')+'">'+icon(expanded?'x':'expand')+'</button></div>'
+ return (bodyOnly?'':header)+
  '<div class="summary"><div class="hero"><h3>'+esc(rowName(r))+'</h3><p>'+esc(codes[r.code]||r.code)+'　/　'+esc(r.format)+'　/　'+(r.live?'Лайв':date(r.start)+' в '+time(r.start)+' МСК')+'</p></div>'+
  '<div class="flex between '+color+'"><div class="big">'+pct(x.roi)+'</div><div class="profit">'+(x.profit>0?'+':'−')+cash(Math.abs(x.profit))+'</div></div>'+
+ (r.notice?'<p class="sizeWarning">'+esc(r.notice)+'</p>':'')+
  '<p class="hint age warning" data-until="'+r.until+'">'+(stale(r)?'Архивная цена · ':'Снимок · ')+date(r.at)+' '+time(r.at,true)+' МСК</p><hr>'+
  freshness(r)+matchLinks(r)+chart(r)+'<hr>'+leg(venueName(r.venue),r.pm,cent(x.avg),x.pm+x.fee)+leg('Duel',r.du,'×'+fmt(r.odds),x.duel)+
  '<div class="bar" style="--part:'+100*(x.pm+x.fee)/x.total+'%"></div>'+stat('Всего',cash(x.total))+stat('Объём покупки',fmt(x.shares)+' долей')+stat('Комиссия в сумме покупки',cash(x.fee))+
  (maker?stat('Уже заявлено по цене',fmt(x.queued)+' долей'):stat('Проскальзывание',cent(x.slippage)))+
  '<p class="hint">'+warning+'</p></div>'+
  (expanded?'<div class="params"><hr><h2>Параметры заявки</h2>'+stat('Площадка Duel · лимит',r.limit?cash(+r.limit):'Неизвестен')+
- (maker?stat('Лучшая покупка / продажа',cent(x.bid)+' / '+cent(x.bestAsk))+stat('Тейкер на том же снимке',x.takerRoi==null?'Нет объёма':pct(x.takerRoi)+' на '+cash(x.takerTotal)):stat('Лучшая / последняя цена',cent(x.bestAsk)+' / '+cent(x.worstAsk))+stat('Объём при пороге '+x.threshold+'%',cash(x.capacity))+stat('При расходе '+cash(x.fullTotal),pct(x.fullRoi)))+
+ (maker?stat('Лучшая покупка / продажа',cent(x.bid)+' / '+cent(x.bestAsk))+stat('Тейкер на том же снимке',x.takerRoi==null?'Нет объёма':pct(x.takerRoi)+' на '+cash(x.takerTotal)):stat('Лучшая / последняя цена',cent(x.bestAsk)+' / '+cent(x.worstAsk))+(r.manual?stat('Запрошено',cash(r.manual))+stat('Использовано',cash(x.total)):stat('Объём при пороге '+x.threshold+'%',cash(x.capacity))+stat('При расходе '+cash(x.fullTotal),pct(x.fullRoi))))+
  '<hr><h2>Стакан · '+(maker?'покупки':'продажи')+'</h2><p>Цена и количество долей · до 8 лучших уровней</p>'+
  levels.slice(0,8).map(([v,n])=>'<div class="depth flex between" style="--n:'+n/max*100+'%">'+cent(v)+'<b>'+fmt(n)+'</b></div>').join('')+
  '<p>'+esc(r.title)+'</p></div>':
@@ -116,12 +201,7 @@ function render(){
   return '<button class="tr '+(r.key===selected?'active':'')+'" data-index="'+j+'" title="'+esc(r.title)+'"><span class="team flex">'+game(r.code)+'<div><b>'+esc(rowName(r))+'</b><small>'+t+(tab==='history'?' · '+date(r.at):r.live?'':' · '+date(r.start))+' · '+role(r)+'</small><small class="life '+(confirmed(r)?'green':'')+'">'+stateLabel(r)+'</small></div></span><span class="'+(t==='LIVE'?'live':'muted')+'">'+(t==='LIVE'?'● ':'')+t+(tab==='history'?'<small class="subdate">'+date(r.at)+' · '+role(r)+'</small>':r.live?'':'<small class="subdate">'+date(r.start)+'</small>')+'</span><span>'+fmt(r.x.shares/(r.x.pm+r.x.fee))+'</span><span>'+fmt(r.odds)+'</span><span>'+cash(r.x.total)+'</span><strong class="'+(old?'old':r.x.roi>0?'green':'red')+'">'+pct(r.x.roi)+(old?' *':'')+'</strong>'+icon('chevron-right')+'</button>'
  }).join('')||'<div class="empty">'+(busy?'Сверяем матчи и цены…':tab==='history'?'История пока пуста':tab==='alerts'?'Свежих сигналов по порогу нет':'Нет подходящих расчётов. Проверьте фильтры и детали поиска.')+'</div>'
  $('side').innerHTML=active?detail(active):'<div class="empty">'+icon('calculator')+'<p>Выберите матч для расчёта</p></div>'
- if($('detail').open&&dialogKey&&tab!=='history'){
-  const updated=current.find(r=>r.key===dialogKey)
-  const scroll=$('detail').scrollTop
-  $('detail').innerHTML=updated?detail(updated,true):'<button class="close">'+icon('x')+'</button><p>Котировка больше недоступна.</p>'
-  $('detail').scrollTop=scroll
- }
+ if($('detail').open&&tab!=='history')updateDetail(current.find(r=>r.key===dialogKey))
  $('rows').dataset.expired=visible.filter(stale).length
  if(visible.some(stale))$('counts').textContent+=' · * Цена устарела'
 }
@@ -203,7 +283,7 @@ document.addEventListener('click',e=>{
   const r=d.index!=null?visible[+d.index]:visible.find(v=>v.key===selected)
   if(!r)return
   selected=r.key;render()
-  if(d.expand!=null||innerWidth<=1010){dialogKey=r.key;openDialog('detail',detail(r,true))}
+  if(d.expand!=null||innerWidth<=1010)openCalculation(r)
  }else if(el.id==='more'){
   if(tab==='history'){
    if(confirm('Удалить историю расчётов на этом устройстве?')){archive=[];save('history',archive);render()}
