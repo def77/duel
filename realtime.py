@@ -65,7 +65,9 @@ def poly_event(cache,event,minimum):
     kind=event.get('event_type')
     token=event.get('asset_id')
     if kind=='book' and token in minimum:
-        cache[token]=dict(event,min_order_size=minimum[token])
+        previous=cache.get(token,{})
+        cache[token]=dict(event,min_order_size=minimum[token],
+                          tick_size=event.get('tick_size') or previous.get('tick_size'))
     elif kind=='tick_size_change' and token in cache:
         cache[token]=dict(cache[token],tick_size=event['new_tick_size'])
     elif kind=='price_change':

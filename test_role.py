@@ -7,6 +7,11 @@ class RoleTest(unittest.TestCase):
                     bids=[dict(price='.39',size=100),dict(price='.40',size=17)],
                     asks=[dict(price='.43',size=20)])
 
+    def test_missing_tick(self):
+        self.b.pop('tick_size')
+        self.assertIsNone(quote(self.b,2,100,.05,role='maker'))
+        self.assertIsNotNone(quote(self.b,2,100,.05))
+
     def test_fee_and_depth(self):
         x=quote(self.b,2,100,.05,role='maker')
         y=quote(self.b,2,100,.05)

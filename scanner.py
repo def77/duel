@@ -109,6 +109,7 @@ def maker_quote(b, odds, budget, limit=None, improve=False):
     from decimal import Decimal as D, ROUND_DOWN
     if not (1<odds<=1000 and 1<=budget<=1000000 and (limit is None or 0<limit<=1000000)):
         raise ValueError('Проверьте коэффициенты, лимит и бюджет')
+    if not b.get('tick_size'): return None
     tick=D(str(b['tick_size']))
     bids=[(D(str(a['price'])),D(str(a['size']))) for a in b['bids'] if float(a['size'])>0]
     ask=min((D(str(a['price'])) for a in b['asks'] if float(a['size'])>0),default=None)

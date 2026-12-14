@@ -1,0 +1,10 @@
+{
+  "name": "Edgeflow",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "Edgeflow", "onAutoForward": "openBrowser", "protocol": "http" }
+  },
+  "postCreateCommand": "python -m pip install -r requirements.txt && python -m playwright install --with-deps chromium",
+  "postStartCommand": "mkdir -p work && (nohup python -u scanner.py --continuous >work/server.log 2>&1 </dev/null &)"
+}
