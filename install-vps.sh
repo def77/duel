@@ -5,11 +5,19 @@ if ! [[ $ip =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || ! ip -o -4 addr show | awk '{
   echo "Укажи IPv4 этого VPS первым аргументом"; exit 1
 fi
 site="edgeflow-${ip//./-}.sslip.io"
+mode=${2:-full}
 install_scanner() {
 source /etc/os-release
 [[ $ID == ubuntu && $VERSION_ID == 24.04 && $EUID == 0 ]] || { echo "Нужна Ubuntu 24.04 и root"; exit 1; }
 rev=e768a0763595e099d0cbaaf436ecbf3e174fe15b
 base=/opt/edgeflow
+if [[ $mode == --https-only ]]; then
+  [[ -f $base/.edgeflow-managed && -f $base/.web-managed ]] || { echo "Не найдена установка Edgeflow"; return 1; }
+  systemctl is-active --quiet edgeflow
+  curl -fsS --max-time 5 http://127.0.0.1:3000/ -o /dev/null
+  configure_https
+  return
+fi
 if [[ ! -f $base/.edgeflow-managed ]]; then
   if [[ -e $base || -e /etc/systemd/system/edgeflow.service ]] || id edgeflow >/dev/null 2>&1 || ss -Hln 'sport = :3000' | grep -q .; then
     echo "Путь, пользователь или порт уже занят. Установка остановлена."; exit 1
@@ -61,18 +69,22 @@ for venue in poly predict; do
   curl -fsS --max-time 25 -H 'Content-Type: application/json' -H 'X-Scan: 1' -d "{\"direct\":true,\"stream\":true,\"venue\":\"$venue\",\"budget\":100,\"mode\":\"\",\"game\":\"all\"}" http://127.0.0.1:3000/scan |
   .venv/bin/python -c 'import json,sys; d=json.load(sys.stdin); print(sys.argv[1],d.get("error") or ("Совпадений: "+str(d.get("found","?"))))' "$venue" || echo "Нет ответа от $venue"
 done
+configure_https
+}
+configure_https() {
 if [[ ! -e $base/.web-managed ]]; then
   if [[ -e /etc/caddy/Caddyfile ]] || ss -Hln '( sport = :80 or sport = :443 )' | grep -q .; then
     echo "Веб-сервер уже настроен. Используй SSH."; return 1
   fi
   touch "$base/.web-managed"
 fi
-apt-get install -y -qq caddy
+if ! command -v caddy >/dev/null; then apt-get install -y -qq caddy; fi
 if [[ ! -s /root/edgeflow-password ]]; then
   (umask 077; openssl rand -hex 16 > /root/edgeflow-password)
 fi
 pass=$(cat /root/edgeflow-password)
-hash=$(printf '%s' "$pass" | caddy hash-password)
+# Caddy 2.6 reads a newline-terminated password.
+hash=$(caddy hash-password <<<"$pass")
 [[ $hash == '$2'* ]] || { echo "Не удалось создать хеш пароля"; return 1; }
 cat > "$base/Caddyfile" <<CADDY
 $site {
