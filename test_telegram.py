@@ -37,7 +37,7 @@ class TelegramTest(unittest.TestCase):
         self.x['state']='pending'
         self.assertFalse(tg.signals(self.data,self.s,self.now))
         self.s['role']='improve'
-        self.x.update(state='maker',role='maker')
+        self.x.update(state='maker',role='maker',queued=20)
         signal=tg.signals(self.data,self.s,self.now)[0]
         self.assertIn('не гарантировано',tg.card(signal,'abc')[0])
 
@@ -70,7 +70,7 @@ class TelegramTest(unittest.TestCase):
         text,buttons=b.send.call_args.args
         self.assertIn('Duel · Beta',text)
         self.assertEqual(len(buttons['inline_keyboard'][0]),2)
-        action=buttons['inline_keyboard'][1][0]['callback_data']
+        action=buttons['inline_keyboard'][-1][0]['callback_data']
         with patch.object(journal,'DB',self.path.with_suffix('.db')), \
              patch.object(tg,'local',side_effect=lambda path,data=None:journal.ledger(data)):
             b.action(action)
@@ -88,3 +88,70 @@ class TelegramTest(unittest.TestCase):
         with patch.dict(setup['pair'].__globals__,telegram=Mock(side_effect=[dict(id=42,username='test'),{},updates])), \
              patch('secrets.token_urlsafe',return_value='hello'),patch('builtins.print'):
             self.assertEqual(setup['pair']('test-token')['uid'],7)
+
+    def full_card(self):
+        book=dict(asks=[dict(price=.45,size=500),dict(price=.6,size=1000)],bids=[],
+                  min_order_size=1,timestamp=self.now*1000,tick_size=.01)
+        self.m.update(venue='poly',odds=[2,2])
+        self.x=tg.scanner.price_books(
+            dict(rate=0),[book],[2,2],100,.5,None,'taker')[0]
+        self.x.update(state='confirmed',verifiedUntil=self.now+8,since=self.now-32)
+        self.m['values']=[self.x,None]
+        self.bot.send.return_value=123
+        with patch.object(tg,'local',return_value=self.data):
+            self.bot.notify()
+        return next(iter(self.s['drafts'].items()))
+
+    def test_depth_and_independent_amount(self):
+        ref,d=self.full_card()
+        self.assertIn('500.00 долей',d['text'])
+        self.assertIn('$749.99',d['text'])
+        self.assertIn('32 с',d['text'])
+        self.assertIn('ROI ≥ 0.5%',d['text'])
+        with patch.object(tg,'local',return_value=self.data),patch.object(self.bot,'edit') as edit:
+            self.bot.action('size:'+ref)
+            self.bot.handle(message('200,50'))
+            self.assertEqual(self.s['budget'],100)
+            self.assertEqual(d['amount'],200.5)
+            self.assertIn('Всего $200.50',d['text'])
+            self.assertEqual(d['row']['sa']+d['row']['sb'],20050)
+            self.m['odds'][1]=2.1
+            self.bot.action('refresh:'+ref)
+            self.assertIn('×2.1',d['text'])
+            self.assertEqual(d['amount'],200.5)
+            self.assertEqual(edit.call_count,2)
+
+    def test_limited_depth(self):
+        self.full_card()
+        self.x['limit']=100
+        self.assertIn('$190.00',tg.depth(self.m,0,self.x))
+
+    def test_expire_and_reactivate(self):
+        ref,d=self.full_card()
+        b=self.bot
+        with patch.object(tg,'telegram') as api,patch.object(tg,'local',return_value=self.data):
+            b.monitor([],{},self.now)
+            b.monitor([],{},self.now+6)
+            api.assert_not_called()
+            b.monitor([],{},self.now+9)
+            self.assertTrue(d['archived'])
+            self.assertIn('Нет свежих данных',api.call_args.kwargs['text'])
+            self.assertEqual(api.call_args.kwargs['message_id'],123)
+            b.monitor([],{},self.now+15)
+            api.assert_called_once()
+            b.last=0
+            b.action('refresh:'+ref)
+            self.assertFalse(d['archived'])
+            self.assertEqual(api.call_count,2)
+
+    def test_saved_snapshot_does_not_change_with_card(self):
+        ref,d=self.full_card()
+        with patch.object(journal,'DB',self.path.with_suffix('.db')), \
+             patch.object(tg,'local',side_effect=lambda path,data=None:self.data if path=='scan' else journal.ledger(data)), \
+             patch.object(self.bot,'edit'):
+            self.bot.action('save:'+ref)
+            saved=journal.ledger()['rows']
+            self.bot.refresh(ref,300)
+            self.bot.action('save:'+ref)
+            self.assertNotEqual(d['row']['sa'],saved[0]['sa'])
+            self.assertEqual(saved,journal.ledger()['rows'])

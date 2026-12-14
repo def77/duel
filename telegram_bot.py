@@ -1,5 +1,8 @@
 """Private Telegram companion for the existing localhost Edgeflow scanner."""
 import json
+import math
+import sys
+from urllib.error import HTTPError
 import os
 import re
 import secrets
@@ -7,6 +10,10 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import build_opener, HTTPRedirectHandler, Request
+
+# The isolated systemd Python (-I) omits this application's directory.
+sys.path.append(str(Path(__file__).resolve().parent))
+import scanner
 
 VENUES = {'poly':('Polymarket','https://polymarket.com/event/'),
           'predict':('Predict.fun','https://predict.fun/market/')}
@@ -80,6 +87,44 @@ def signals(data,s,now):
     return sorted(rows,key=lambda s:-s[3]['roi'])
 
 
+def book_for(m,x):
+    return dict(asks=[dict(price=p,size=n) for p,n in x['asks']],
+                bids=[dict(price=p,size=n) for p,n in x.get('bids',[])],
+                predict=m['venue']=='predict',timestamp=x['bookTime']*1000,
+                min_order_size=x['minimum'],tick_size=x.get('tick',.01))
+
+
+def resized(signal,budget,settings):
+    key,m,i,x,until=signal
+    if budget==settings['budget']:
+        return signal
+    y=scanner.quote(book_for(m,x),m['odds'][1-i],budget,x['feeRate'],settings['roi'],
+                    settings['limit'] or None,settings['role'])
+    if not y or y['total']+1e-8<settings['minimum'] or y['profit']<=0 or y['roi']+1e-9<settings['roi']:
+        return None
+    return key,m,i,dict(x,**y,estimate=True,requested=budget),until
+
+
+def depth(m,i,x):
+    if x['role']=='maker':
+        return f"В очереди по этой цене · {x['queued']:,.2f} долей\nМаксимум зависит от исполнения заявки."
+    if not x.get('asks'):
+        return 'Нет данных о глубине стакана.'
+    book=book_for(m,x)
+    odds=m['odds'][1-i]
+    limit=x.get('limit')
+    def capacity(roi):
+        result=scanner.calculate(book,odds,1000000,x['feeRate'],roi,limit)
+        return math.floor(result['capacity']*100+1e-7)/100 if result else 0
+    maximum=capacity(0)
+    label='от $1 000 000' if maximum>=1000000 else f"${maximum:,.2f}"
+    text=(f"По {x['bestAsk']*100:g} ¢ доступно {x['topSize']:,.2f} долей\n"
+          f"Макс. в плюс по стакану · {label}")
+    if x.get('threshold'):
+        text+=f"\nПри ROI ≥ {x['threshold']:g}% · ${capacity(x['threshold']):,.2f}"
+    return text+('\nУчтён лимит Duel $'+f'{limit:g}' if limit else '\nЛимит Duel неизвестен.')
+
+
 def card(signal,ref):
     _,m,i,x,_=signal
     name,base=VENUES[m['venue']]
@@ -89,17 +134,24 @@ def card(signal,ref):
     mode='Лайв' if m['live'] else 'Прематч'
     stamp=time.strftime('%H:%M:%S',time.gmtime(m['stamp']+10800))
     role='Мейкер · исполнение не гарантировано' if x['role']=='maker' else 'Тейкер'
-    text=(f"🟢 +{x['roi']:.2f}% · расчёт +${x['profit']:.2f}\n"
-          f"{m['title'][:240]}\n{mode} · {role} · {stamp} МСК\n\n"
+    age=max(0,int(time.time()-x.get('since',time.time())))
+    icon='🟡' if x.get('estimate') or x['role']=='maker' else '🟢'
+    if x.get('estimate'):
+        role+=f" · пересчёт по снимку до ${x['requested']:g}"
+    text=(f"{icon} +{x['roi']:.2f}% · расчёт +${x['profit']:.2f}\n"
+          f"{m['title'][:240]}\n{mode} · {role} · {stamp} МСК\nВозраст сигнала на момент расчёта · {age} с\n\n"
           f"{name} · {a} · {x['avg']*100:.2f} ¢ · ${cost:.2f}\n"
           f"Duel · {b} · ×{odds:g} · ${x['duel']:.2f}\n"
           f"Всего ${x['total']:.2f} · комиссия ${x['fee']:.2f} включена\n"
+          f"{depth(m,i,x)}\n"
           "Сверь цены и лимиты перед ставкой.")
     links=[dict(text=name+' ↗',url=base+quote(m['slug'],safe=''))]
     path=m.get('duelPath') or ''
     if re.fullmatch(r'/[a-zA-Z0-9_/-]+-\d+',path):
         links.append(dict(text='Duel ↗',url='https://duel.com/sports?bt-path='+path))
-    buttons=[links,[dict(text='В журнал',callback_data='save:'+ref)]]
+    buttons=[links,[dict(text='↻ Обновить кэфы',callback_data='refresh:'+ref),
+                    dict(text='Изменить сумму',callback_data='size:'+ref)],
+             [dict(text='В журнал',callback_data='save:'+ref)]]
     draft=dict(match=(a+' · '+b)[:240],market='Победитель серии',a=name,b='Duel',
                mode='live' if m['live'] else 'pre',status='open',pa=0,pb=0,
                sa=round(cost*100),sb=round(x['duel']*100),oa=round(x['shares']/cost*1e6),
@@ -128,6 +180,7 @@ class Bot:
                 self.s['offset']=max(config['offset'],self.s['offset'])
         self.s.update(uid=self.uid,bot=config['bot'])
         self.last=0
+        self.births={}
 
     def persist(self):
         tmp=self.path.with_suffix('.tmp')
@@ -138,23 +191,106 @@ class Bot:
         delay=1.05-(time.monotonic()-self.last)
         if delay>0:
             time.sleep(delay)
-        telegram(self.token,'sendMessage',chat_id=self.uid,text=text,reply_markup=buttons or MENU)
+        result=telegram(self.token,'sendMessage',chat_id=self.uid,text=text,reply_markup=buttons or MENU)
         self.last=time.monotonic()
+        return result["message_id"]
 
     def scan(self):
         data=local('scan',dict(direct=True,stream=True,venue='both',game='all',mode='',
                                role=self.s['role'],budget=self.s['budget'],
                                limit=self.s['limit'] or None,threshold=self.s['roi']))
-        return signals(data,self.s,time.time()),data
+        now=time.time()
+        rows=signals(data,self.s,now)
+        self.births={key:self.births.get(key,now) for key,*_ in rows}
+        for key,_,_,x,_ in rows:
+            x.setdefault('since',self.births[key])
+        return rows,data
+
+    def edit(self,draft,text,buttons):
+        delay=1.05-(time.monotonic()-self.last)
+        if delay>0:
+            time.sleep(delay)
+        telegram(self.token,'editMessageText',chat_id=self.uid,message_id=draft['message'],
+                 text=text,reply_markup=buttons)
+        self.last=time.monotonic()
+
+    def archive(self,draft,reason):
+        text='⚪ '+reason+'\nАрхивный снимок\n'+draft['text'].removeprefix('🟢 ').removeprefix('🟡 ')
+        self.edit(draft,text,draft['buttons'])
+        draft['archived']=True
+        self.persist()
+
+    def monitor(self,rows,data,now):
+        active={r[0]:r for r in rows}
+        for draft in self.s['drafts'].values():
+            if draft.get('archived') or not draft.get('message') or now<draft.get('retry',0):
+                continue
+            signal=active.get(draft['key'])
+            if signal and signal[1]['slug']==draft['slug'] and resized(signal,draft['amount'],self.s):
+                draft.pop('missing',None)
+                continue
+            if now-draft.setdefault('missing',now)<8:
+                continue
+            if draft['filters']!=self.filters():
+                reason='Изменились фильтры'
+            elif draft['venue'] not in data.get('venues',{}):
+                reason='Нет свежих данных'
+            else:
+                reason='Вилка больше не подтверждается' if draft['filters']['role']=='taker' else 'Заявка больше не проходит фильтры'
+            try:
+                self.archive(draft,reason)
+            except HTTPError as exc:
+                if exc.code in (400,403):
+                    draft['archived']=True
+                else:
+                    draft['retry']=now+30
+            break  # Limit Telegram edits per polling cycle.
+
+    def filters(self):
+        return {k:self.s[k] for k in ('role','venue','mode','budget','roi','limit','minimum')} | dict(games=self.s['games'][:])
+
+    def refresh(self,ref,amount=None):
+        d=self.s['drafts'].get(ref)
+        if not d or not d.get('message') or time.time()-d['at']>=86400:
+            return self.send('Карточка устарела. Запроси /now.')
+        rows,data=self.scan()
+        signal=next((r for r in rows if r[0]==d['key'] and r[1]['slug']==d['slug']),None)
+        if not signal:
+            if not d.get('archived'):
+                self.archive(d,'Нет свежей вилки по текущим фильтрам')
+            return self.send('Сейчас вилка недоступна по выбранным фильтрам.')
+        amount=d['amount'] if amount is None else amount
+        if amount<self.s['minimum']:
+            return self.send('Сумма меньше минимума из /settings.')
+        result=resized(signal,amount,self.s)
+        if not result or result[3]['total']+1e-8<self.s['minimum']:
+            return self.send('Для этой суммы нет расчёта по фильтрам. Попробуй другую сумму.')
+        text,buttons,row=card(result,ref)
+        if time.time()+max(0,1.05-(time.monotonic()-self.last))>=result[-1]:
+            return self.send('Котировка устарела. Обнови ещё раз.')
+        if text==d['text'] and not d.get('archived'):
+            return self.send('Цена и расчёт не изменились.')
+        self.edit(d,text,buttons)
+        d.update(text=text,buttons=buttons,row=row,archived=False,amount=amount,filters=self.filters())
+        d.pop('missing',None)
+        self.persist()
+        if d.get('saved'):
+            self.send('Карточка обновлена. Сохранённая запись в журнале осталась прежней.')
 
     def notify(self,manual=False):
-        rows,data=self.scan()
+        try:
+            rows,data=self.scan()
+        except (OSError,json.JSONDecodeError):
+            rows,data=[],dict(error='Нет связи со сканером.')
         now=time.time()
         seen=self.s['seen']
         active={s[0] for s in rows}
         self.s['seen']={k:t for k,t in seen.items() if k in active or now-t<120}
         drafts=self.s['drafts']
         self.s['drafts']={k:v for k,v in drafts.items() if now-v['at']<86400}
+        self.monitor(rows,data,now)
+        if self.s['paused'] and not manual:
+            return
         for key in active.intersection(self.s['seen']):
             self.s['seen'][key]=now
         sent=0
@@ -166,8 +302,10 @@ class Bot:
             text,buttons,row=card(signal,ref)
             if time.time()+max(0,1.05-(time.monotonic()-self.last))>=signal[-1]:
                 continue
-            self.s['drafts'][ref]=dict(at=now,row=row)
-            self.send(text,buttons)
+            mid=self.send(text,buttons)
+            self.s['drafts'][ref]=dict(at=now,row=row,message=mid if isinstance(mid,int) else None,
+                text=text,buttons=buttons,key=key,amount=self.s['budget'],filters=self.filters(),
+                slug=signal[1]['slug'],venue=signal[1]['venue'])
             self.s['seen'][key]=now
             self.persist()
             sent+=1
@@ -194,6 +332,11 @@ class Bot:
 
     def action(self,action):
         parts=action.split(':')
+        if parts[0]=='refresh':
+            return self.refresh(parts[1])
+        if parts[0]=='size':
+            self.s['input']=action
+            return self.send('Введи бюджет для этой карточки от 1 до 1 000 000 $. Общий бюджет не изменится. /cancel — отменить.')
         if parts[0] in ('set','game','number','toggle'):
             return self.change(parts)
         if parts[0]=='page':
@@ -305,6 +448,11 @@ class Bot:
             arg=text
         else:
             return self.send(HELP)
+        if field.startswith('size:'):
+            arg=arg.strip().replace(',','.')
+            if not re.fullmatch(r'\d{1,7}(?:\.\d{1,2})?',arg) or not 1<=float(arg)<=1000000:
+                return self.action(field)
+            return self.refresh(field.split(':')[1],float(arg))
         _,lo,hi=NUMBERS[field]
         arg=arg.strip().replace(',','.')
         if not re.fullmatch(r'\d{1,7}(?:\.\d{1,2})?',arg) or not lo<=float(arg)<=hi:
@@ -331,7 +479,7 @@ class Bot:
                             pass
                     self.s['offset']=update['update_id']+1
                     self.persist()
-                if not self.s['paused']:
+                if not self.s['paused'] or any(d.get('message') and not d.get('archived') for d in self.s['drafts'].values()):
                     self.notify()
             except Exception as exc:
                 print('Ошибка подключения',type(exc).__name__,flush=True)
