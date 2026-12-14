@@ -14,6 +14,8 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 # The isolated systemd Python (-I) omits this application's directory.
 sys.path.append(str(Path(__file__).resolve().parent))
 import scanner
+import journal
+from subscriptions import Access, PLANS, date, describe
 
 VENUES = {'poly':('Polymarket','https://polymarket.com/event/'),
           'predict':('Predict.fun','https://predict.fun/market/')}
@@ -83,7 +85,7 @@ def signals(data,s,now):
                 until=min(until,m['start'])
             if now>=until or x['profit']<=0 or x['roi']+1e-9<s['roi']:
                 continue
-            rows.append((f"{m['venue']}-{m['id']}-{i}-{s['role']}",m,i,x,until))
+            rows.append((f"{m['venue']}-{m['id']}-{i}-{s['role']}",m,i,x.copy(),until))
     return sorted(rows,key=lambda s:-s[3]['roi'])
 
 
@@ -169,6 +171,7 @@ def profit(row):
 
 class Bot:
     def __init__(self,config,path):
+        self.guest=config.get('guest',False)
         self.uid=config['uid']
         self.token=config['token']
         self.path=path
@@ -195,10 +198,11 @@ class Bot:
         self.last=time.monotonic()
         return result["message_id"]
 
-    def scan(self):
-        data=local('scan',dict(direct=True,stream=True,venue='both',game='all',mode='',
+    def scan(self,fetch=None):
+        params=dict(direct=True,stream=True,venue='both',game='all',mode='',
                                role=self.s['role'],budget=self.s['budget'],
-                               limit=self.s['limit'] or None,threshold=self.s['roi']))
+                               limit=self.s['limit'] or None,threshold=self.s['roi'])
+        data=fetch(params) if fetch else local('scan',params)
         now=time.time()
         rows=signals(data,self.s,now)
         self.births={key:self.births.get(key,now) for key,*_ in rows}
@@ -277,9 +281,9 @@ class Bot:
         if d.get('saved'):
             self.send('Карточка обновлена. Сохранённая запись в журнале осталась прежней.')
 
-    def notify(self,manual=False):
+    def notify(self,manual=False,fetch=None):
         try:
-            rows,data=self.scan()
+            rows,data=self.scan(fetch)
         except (OSError,json.JSONDecodeError):
             rows,data=[],dict(error='Нет связи со сканером.')
         now=time.time()
@@ -314,8 +318,13 @@ class Bot:
         if manual and not sent:
             self.send(data.get('error') or 'Сейчас нет свежих вилок по фильтру.\n'+data.get('note',''))
 
+    def ledger(self,change=None):
+        if self.guest:
+            return journal.ledger(change,database=self.path.with_suffix('.sqlite3'))
+        return local('api/journal') if change is None else local('api/journal',change)
+
     def journal(self,page=0):
-        rows=local('api/journal')['rows']
+        rows=self.ledger()['rows']
         opened=[r for r in rows if r['status']=='open']
         text=[f"Журнал · открыто {len(opened)} из {len(rows)}",
               f"Итог закрытых за всё время {sum(map(profit,rows))/100:+.2f} USDT"]
@@ -341,7 +350,7 @@ class Bot:
             return self.change(parts)
         if parts[0]=='page':
             return self.journal(int(parts[1]))
-        rows=local('api/journal')['rows']
+        rows=self.ledger()['rows']
         if parts[0]=='save':
             draft=self.s['drafts'].get(parts[1])
             if not draft or time.time()-draft['at']>=86400:
@@ -349,10 +358,10 @@ class Bot:
             if draft.get('saved') or any(r['memo']==draft['row']['memo'] for r in rows):
                 return self.send('Уже добавлено в журнал.')
             when=time.strftime('%Y-%m-%dT%H:%M',time.gmtime(time.time()+10800))
-            local('api/journal',dict(action='save',row=dict(draft['row'],when=when)))
+            self.ledger(dict(action='save',row=dict(draft['row'],when=when)))
             draft['saved']=True
             self.persist()
-            return self.send('Снимок добавлен в журнал. Ставки не размещались. Проверь суммы на сайте.')
+            return self.send('Снимок добавлен в журнал. Ставки не размещались.')
         row=next((r for r in rows if str(r['id'])==parts[1] and str(r['rev'])==parts[2] and r['status']=='open'),None)
         if not row:
             return self.send('Запись уже изменилась. Открой /journal.')
@@ -362,7 +371,7 @@ class Bot:
             return self.send(f"#{row['id']} {row['match']}\nГде выиграла ставка?",dict(inline_keyboard=buttons))
         if parts[0]=='close' and parts[3] in ('a','b','void'):
             row['status']=parts[3]
-            local('api/journal',dict(action='save',id=row['id'],rev=row['rev'],row=row))
+            self.ledger(dict(action='save',id=row['id'],rev=row['rev'],row=row))
             self.send(f"Закрыто #{row['id']} · {profit(row)/100:+.2f} USDT")
 
     def settings(self):
@@ -425,7 +434,7 @@ class Bot:
         cmd,_,arg=text.partition(' ')
         field=self.s.pop('input',None)
         if cmd=='/start':
-            self.send(HELP)
+            self.send(HELP+'\n/access — мой доступ'+('' if self.guest else '\n/admin — управление доступом'))
             return self.settings()
         if cmd in ('/settings','/cancel') or text=='⚙ Настройки':
             return self.settings()
@@ -463,24 +472,162 @@ class Bot:
         self.s[field]=value
         self.settings()
 
+
+def button(text,action):
+    return dict(text=text,callback_data='admin:'+action)
+
+
+def plan_buttons(prefix):
+    return [[button(PLANS['friend'],prefix+'friend')],
+            [button(PLANS[k],prefix+k) for k in ('7','30','90')],
+            [button(PLANS['forever'],prefix+'forever')]]
+
+
+class Hub:
+    def __init__(self,config,root):
+        self.config=config
+        self.owner=Bot(config,root/'settings.json')
+        self.root=root/f"members-{config['bot']}-{config['uid']}"
+        self.root.mkdir(mode=0o700,exist_ok=True)
+        self.access=Access(self.root/'access.json')
+        self.members={}
+        self.cache={}
+
+    def member(self,uid):
+        if uid==self.owner.uid:
+            return self.owner
+        if uid not in self.members:
+            config=dict(self.config,uid=uid,guest=True)
+            self.members[uid]=Bot(config,self.root/f'{uid}.json')
+        return self.members[uid]
+
+    def panel(self,action):
+        parts=action.split(':')
+        if parts[0]=='invite':
+            return self.owner.send('Выбери доступ. Ссылку сможет активировать один человек в течение суток.',
+                                   dict(inline_keyboard=plan_buttons('issue:')))
+        if parts[0]=='issue' and parts[1] in PLANS:
+            username=telegram(self.owner.token,'getMe')['username']
+            code,until=self.access.issue(parts[1])
+            return self.owner.send(f"{PLANS[parts[1]]}\nАктивация до {date(until)}\n"
+                                   f"https://t.me/{username}?start=join_{code}")
+        if parts[0] in ('user','set'):
+            uid=int(parts[1])
+            user=self.access.users.get(str(uid))
+            if not user:
+                return self.owner.send('Пользователь не найден.')
+            if parts[0]=='set':
+                if not self.access.grant(uid,parts[3],int(parts[2])):
+                    return self.owner.send('Доступ уже изменился. Открой /admin.')
+                user=self.access.users[str(uid)]
+            prefix=f"set:{uid}:{user['rev']}:"
+            keys=plan_buttons(prefix)
+            if self.access.active(uid):
+                keys.append([button('Отключить доступ',prefix+'off')])
+            keys.append([button('К списку','list:0')])
+            return self.owner.send(f"{user['name']} · ID {uid}\n{describe(user)}\n"
+                                   "Дни добавляются к активному сроку. Выбор дней заменит бессрочный доступ.",
+                                   dict(inline_keyboard=keys))
+        page=int(parts[1]) if parts[0]=='list' else 0
+        users=list(self.access.users.items())[::-1]
+        keys=[[button('Создать приглашение','invite')]]
+        for uid,user in users[page*8:page*8+8]:
+            label=describe(user).replace('Подписка до ','до ').replace(' МСК','')
+            keys.append([button(f"{user['name'][:18]} · {label}",'user:'+uid)])
+        nav=[]
+        if page:
+            nav.append(button('Назад',f'list:{page-1}'))
+        if len(users)>page*8+8:
+            nav.append(button('Дальше',f'list:{page+1}'))
+        if nav:
+            keys.append(nav)
+        count=sum(self.access.active(k) for k,_ in users)
+        self.owner.send(f'Доступ · активно {count} из {len(users)}\nВыбери пользователя для продления или отключения.',
+                        dict(inline_keyboard=keys))
+
+    def dispatch(self,update):
+        cb=update.get('callback_query')
+        msg=cb.get('message',{}) if cb else update.get('message',{})
+        sender=(cb or msg).get('from',{})
+        uid=sender.get('id')
+        if type(uid) is not int or uid<=0 or not owner_message({'from':sender,'chat':msg.get('chat',{})},uid):
+            return
+        admin=uid==self.owner.uid
+        text=msg.get('text','').strip() if not cb else ''
+        cmd,_,arg=text.partition(' ')
+        action=cb.get('data','') if cb else ''
+        if action.startswith('admin:') or cmd in ('/invite','/admin'):
+            if cb:
+                telegram(self.owner.token,'answerCallbackQuery',callback_query_id=cb['id'])
+            if admin:
+                self.panel(action[6:] if cb else cmd[1:])
+            return
+        if not admin and not self.access.active(uid):
+            if cb:
+                return telegram(self.owner.token,'answerCallbackQuery',callback_query_id=cb['id'],
+                                text='Нет активного доступа',show_alert=True)
+            name='@'+sender['username'] if sender.get('username') else sender.get('first_name') or str(uid)
+            if cmd=='/start' and re.fullmatch(r'join_[A-Za-z0-9_-]{32}',arg) and self.access.redeem(uid,name,arg[5:]):
+                bot=self.member(uid)
+                bot.send('Доступ активирован · '+describe(self.access.users[str(uid)])+
+                         '\nЖурнал и настройки личные. /help — команды.')
+                bot.settings()
+            elif cmd in ('/start','/access') or str(uid) in self.access.users:
+                user=self.access.users.get(str(uid))
+                status=describe(user) if user else 'Нужно приглашение администратора.'
+                telegram(self.owner.token,'sendMessage',chat_id=uid,text=status+'\nЕсли ссылка не сработала, запроси новую.')
+            return
+        bot=self.member(uid)
+        if cmd=='/access':
+            return bot.send('Администратор · /admin' if admin else describe(self.access.users[str(uid)]))
+        if cmd=='/start' and arg.startswith('join_'):
+            return bot.send('Доступ уже активен. Ссылка не использована. /access')
+        try:
+            bot.handle(update)
+        except Exception:
+            bot.send('Команда не выполнена. Проверь /status или /journal.')
+        finally:
+            bot.persist()
+
+    def scan(self,params):
+        key=tuple(sorted(params.items()))
+        now=time.monotonic()
+        ts,data=self.cache.get(key,(0,None))
+        if data is None or now-ts>=1:
+            data=local('scan',params)
+            self.cache[key]=(time.monotonic(),data)
+        return data
+
+    def notify(self):
+        self.cache.clear()
+        for uid in [self.owner.uid,*map(int,self.access.users)]:
+            if uid!=self.owner.uid and not self.access.active(uid):
+                continue
+            try:
+                bot=self.member(uid)
+                if not bot.s['paused'] or any(d.get('message') and not d.get('archived') for d in bot.s['drafts'].values()):
+                    bot.notify(fetch=self.scan)
+            except HTTPError as exc:
+                if exc.code==403:
+                    bot.s['paused']=True
+                    bot.persist()
+                print('Ошибка уведомления HTTP',exc.code,flush=True)
+            except Exception as exc:
+                print('Ошибка уведомления',type(exc).__name__,flush=True)
+
     def run(self):
         while True:
             try:
-                updates=telegram(self.token,'getUpdates',offset=self.s['offset'],timeout=1,limit=10,
+                updates=telegram(self.owner.token,'getUpdates',offset=self.owner.s['offset'],timeout=1,limit=10,
                                  allowed_updates=['message','callback_query'])
                 for update in updates:
                     try:
-                        self.handle(update)
+                        self.dispatch(update)
                     except Exception as exc:
                         print('Ошибка команды',type(exc).__name__,flush=True)
-                        try:
-                            self.send('Не удалось выполнить команду. Проверь /status или /journal.')
-                        except Exception:
-                            pass
-                    self.s['offset']=update['update_id']+1
-                    self.persist()
-                if not self.s['paused'] or any(d.get('message') and not d.get('archived') for d in self.s['drafts'].values()):
-                    self.notify()
+                    self.owner.s['offset']=update['update_id']+1
+                    self.owner.persist()
+                self.notify()
             except Exception as exc:
                 print('Ошибка подключения',type(exc).__name__,flush=True)
                 time.sleep(3)
@@ -488,4 +635,4 @@ class Bot:
 
 if __name__=='__main__':
     config=json.loads((Path(os.environ['CREDENTIALS_DIRECTORY'])/'telegram.json').read_text())
-    Bot(config,Path(os.environ['STATE_DIRECTORY'])/'settings.json').run()
+    Hub(config,Path(os.environ['STATE_DIRECTORY'])).run()

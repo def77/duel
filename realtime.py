@@ -354,8 +354,14 @@ class Engine:
     def request(self,profile):
         with self.guard:
             self.profiles.pop(profile,None)
-            self.profiles[profile]=True
-            if len(self.profiles)>6: self.profiles.pop(next(iter(self.profiles)))
+            now=time.monotonic()
+            self.profiles[profile]=now
+            # Keep independent confirmation histories for active Telegram budgets.
+            while self.profiles:
+                oldest=next(iter(self.profiles))
+                if len(self.profiles)<=24 and now-self.profiles[oldest]<90:
+                    break
+                self.profiles.pop(oldest)
         self.wake.set()
 
     def read(self,profile):

@@ -86,6 +86,16 @@ class CombinedScanTest(unittest.TestCase):
             found=1,checked=1,pm=3,duel=7,ws=True,leagues=['cs2'])
         return engine
 
+    def test_active_subscriber_profiles(self):
+        engine=self.engine()
+        with mock.object(rt.time,'monotonic',return_value=50):
+            for budget in range(1,13):
+                engine.request((budget,*self.profile[1:]))
+            self.assertEqual(len(engine.profiles),12)
+        with mock.object(rt.time,'monotonic',return_value=145):
+            engine.request(self.profile)
+            self.assertEqual(list(engine.profiles),[self.profile])
+
     def test_both_independent_rows(self):
         pair={v:self.engine() for v in rt.URLS}
         data=rt.combined(pair,self.profile)

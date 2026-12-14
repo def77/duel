@@ -41,9 +41,10 @@ def validate(row):
     return result
 
 
-def ledger(change=None):
-    DB.parent.mkdir(exist_ok=True)
-    with closing(sqlite3.connect(DB, timeout=5)) as db, db:
+def ledger(change=None, *, database=None):
+    path = DB if database is None else database
+    path.parent.mkdir(exist_ok=True)
+    with closing(sqlite3.connect(path, timeout=5)) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS bets (id INTEGER PRIMARY KEY AUTOINCREMENT, rev INTEGER, body TEXT)')
         if change is not None:
             if not isinstance(change,dict):
