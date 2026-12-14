@@ -17,7 +17,7 @@ function save(k,v){try{localStorage.setItem('edge-'+k,JSON.stringify(v))}catch{$
 let prefs=getSaved('prefs',{bank:100,threshold:0,minSize:0,limit:''})
 let archive=getSaved('history',[]),current=[],visible=[],last=null,selected='',tab='scan',mode='all',sort='roi',dir=-1
 let paused=false,busy=false,next=0,generation=0,previous=new Set(),sound=false,ctx,failed=false
-const venueChoice=getSaved('venueMode','both')
+const venueChoice=new URLSearchParams(location.search).get('venue')||getSaved('venueMode','both')
 if([...$('venue').options].some(o=>o.value===venueChoice))$('venue').value=venueChoice
 const venueName=v=>v==='both'?'Обе площадки':v==='predict'?'Predict.fun':'Polymarket'
 function matchLinks(r){
@@ -218,6 +218,12 @@ function detail(r,expanded=false,bodyOnly=false){
 }
 function render(){
  const venue=$('venue').value
+ $('feedStatus').innerHTML=venue==='both'&&tab!=='history'?['poly','predict'].map(v=>{
+  const d=last?.venues?.[v]
+  const priced=last?.items.filter(m=>m.venue===v&&m.values?.some(Boolean)).length
+  const label=d?'совпало '+d.found+' · с ценами '+priced:paused?'пауза':'ждём данные'
+  return '<span><b class="'+(priced?'green':'muted')+'">'+venueName(v)+'</b> '+label+'</span>'
+ }).join(''):''
  $('rows').dataset.venue=venue
  $('venueColumn').textContent=venue==='both'?'Площадка':venueName(venue)
  $('venueFooter').textContent=venue==='both'?'Polymarket / Predict.fun':venueName(venue)
@@ -376,7 +382,13 @@ $('query').oninput=render
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!document.querySelector('dialog[open]')&&e.target.tagName!=='INPUT'){e.preventDefault();$('query').focus()}})
 for(const [id,key] of [['roiSort','roi'],['volSort','total']])$(id).onclick=()=>{dir=sort===key?-dir:-1;sort=key;render()}
 $('role').onchange=()=>{save('role',$('role').value);reset()}
-$('venue').onchange=()=>{save('venueMode',$('venue').value);reset()}
+$('venue').onchange=()=>{save('venueMode',$('venue').value)
+ const url=new URL(location.href)
+ if(url.searchParams.has('venue')){
+  url.searchParams.delete('venue')
+  history.replaceState(null,'',url)
+ }
+ reset()}
 $('game').onchange=reset
 $('refresh').onclick=scan
 $('toggle').onclick=()=>{paused=!paused;labels();if(!paused)scan()}

@@ -86,3 +86,5 @@ button.editTotal{justify-content:space-between}
  #rows[data-venue="both"] .tr{grid-template-columns:minmax(0,1fr) 62px 42px 61px}
  #rows .exchange{font-size:9px}
 }
+#feedStatus:not(:empty){display:flex;flex-wrap:wrap;gap:6px 24px;margin-top:14px;color:var(--mute);font-size:12px}
+#feedStatus b{margin-right:5px}
