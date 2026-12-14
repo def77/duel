@@ -1,0 +1,15 @@
+[Unit]
+Description=Edgeflow esports scanner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/polymarket-duel-scanner
+ExecStart=%h/polymarket-duel-scanner/.venv/bin/python scanner.py --continuous
+Restart=on-failure
+RestartSec=10
+Environment=EDGEFLOW_HOST=127.0.0.1
+
+[Install]
+WantedBy=default.target

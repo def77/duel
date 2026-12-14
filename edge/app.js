@@ -32,7 +32,8 @@ function setLabels(){
 }
 setLabels()
 const stale=r=>Date.now()>=r.until
-const signal=r=>r.x.profit>0&&r.x.roi+1e-9>=prefs.threshold&&r.x.total+1e-8>=prefs.minSize
+const confirmed=r=>r.x.state==='confirmed'&&Date.now()<r.x.verifiedUntil*1000&&!stale(r)
+const signal=r=>(confirmed(r)||r.x.state==='maker')&&r.x.profit>0&&r.x.roi+1e-9>=prefs.threshold&&r.x.total+1e-8>=prefs.minSize
 const role=r=>r.x.role==='maker'?'Мейкер':'Тейкер'
 const rowName=r=>r.pm+' · '+r.du
 const stat=(a,b)=>'<div class="flex between stat"><small>'+esc(a)+'</small><b>'+esc(b)+'</b></div>'
@@ -50,6 +51,22 @@ function chart(r){
 function leg(name,team,price,cost){
  return '<div class="flex between stat"><div class="flex leg"><span class="logo '+(name==='Duel'?'duel':'')+'">'+name[0]+'</span><div class="leg"><b>'+name+'</b><small>'+esc(team)+' · '+price+'</small></div></div><b>'+cash(cost)+'</b></div>'
 }
+const seconds=t=>Math.max(0,Math.floor(t/1000))+' с'
+function stateLabel(r){
+ if(r.archived)return 'Архив'
+ if(stale(r))return 'Устарела'
+ if(r.x.role==='maker')return 'Мейкер'
+ if(r.x.state==='gone')return 'Исчезла'
+ if(!r.x.since)return ''
+ return (confirmed(r)?'Подтверждена':'Проверяется')+' · '+seconds(Date.now()-r.x.since*1000)
+}
+function freshness(r){
+ if(!r.stamp)return ''
+ const now=r.archived?r.at:Date.now()
+ const age=t=>seconds(now-t*1000)
+ return '<div class="freshness"><span class="'+(confirmed(r)&&!r.archived?'green':'')+'">'+stateLabel(r)+'</span><span>'+venueName(r.venue)+' '+(r.transport||'')+' '+age(r.x.bookTime)+' · Duel '+age(r.stamp)+'</span></div>'
+}
+let dialogKey='',lastArchive=0
 function detail(r,expanded=false){
  const x=r.x,maker=x.role==='maker',color=x.roi>0?'green':'red'
  const levels=(maker?x.bids:x.asks)||[],max=Math.max(...levels.map(a=>a[1]),1)
@@ -58,7 +75,7 @@ function detail(r,expanded=false){
  '<div class="summary"><div class="hero"><h3>'+esc(rowName(r))+'</h3><p>'+esc(codes[r.code]||r.code)+'　/　'+esc(r.format)+'　/　'+(r.live?'Лайв':date(r.start)+' в '+time(r.start)+' МСК')+'</p></div>'+
  '<div class="flex between '+color+'"><div class="big">'+pct(x.roi)+'</div><div class="profit">'+(x.profit>0?'+':'−')+cash(Math.abs(x.profit))+'</div></div>'+
  '<p class="hint age warning" data-until="'+r.until+'">'+(stale(r)?'Архивная цена · ':'Снимок · ')+date(r.at)+' '+time(r.at,true)+' МСК</p><hr>'+
- matchLinks(r)+chart(r)+'<hr>'+leg(venueName(r.venue),r.pm,cent(x.avg),x.pm+x.fee)+leg('Duel',r.du,'×'+fmt(r.odds),x.duel)+
+ freshness(r)+matchLinks(r)+chart(r)+'<hr>'+leg(venueName(r.venue),r.pm,cent(x.avg),x.pm+x.fee)+leg('Duel',r.du,'×'+fmt(r.odds),x.duel)+
  '<div class="bar" style="--part:'+100*(x.pm+x.fee)/x.total+'%"></div>'+stat('Всего',cash(x.total))+stat('Объём покупки',fmt(x.shares)+' долей')+stat('Комиссия в сумме покупки',cash(x.fee))+
  (maker?stat('Уже заявлено по цене',fmt(x.queued)+' долей'):stat('Проскальзывание',cent(x.slippage)))+
  '<p class="hint">'+warning+'</p></div>'+
@@ -96,9 +113,15 @@ function render(){
  const active=visible.find(r=>r.key===selected)
  $('rows').innerHTML=visible.map((r,j)=>{
   let old=stale(r),t=tab==='history'?time(r.at,true):r.live?'LIVE':time(r.start)
-  return '<button class="tr '+(r.key===selected?'active':'')+'" data-index="'+j+'" title="'+esc(r.title)+'"><span class="team flex">'+game(r.code)+'<div><b>'+esc(rowName(r))+'</b><small>'+t+(tab==='history'?' · '+date(r.at):r.live?'':' · '+date(r.start))+' · '+role(r)+'</small></div></span><span class="'+(t==='LIVE'?'live':'muted')+'">'+(t==='LIVE'?'● ':'')+t+(tab==='history'?'<small class="subdate">'+date(r.at)+' · '+role(r)+'</small>':r.live?'':'<small class="subdate">'+date(r.start)+'</small>')+'</span><span>'+fmt(r.x.shares/(r.x.pm+r.x.fee))+'</span><span>'+fmt(r.odds)+'</span><span>'+cash(r.x.total)+'</span><strong class="'+(old?'old':r.x.roi>0?'green':'red')+'">'+pct(r.x.roi)+(old?' *':'')+'</strong>'+icon('chevron-right')+'</button>'
+  return '<button class="tr '+(r.key===selected?'active':'')+'" data-index="'+j+'" title="'+esc(r.title)+'"><span class="team flex">'+game(r.code)+'<div><b>'+esc(rowName(r))+'</b><small>'+t+(tab==='history'?' · '+date(r.at):r.live?'':' · '+date(r.start))+' · '+role(r)+'</small><small class="life '+(confirmed(r)?'green':'')+'">'+stateLabel(r)+'</small></div></span><span class="'+(t==='LIVE'?'live':'muted')+'">'+(t==='LIVE'?'● ':'')+t+(tab==='history'?'<small class="subdate">'+date(r.at)+' · '+role(r)+'</small>':r.live?'':'<small class="subdate">'+date(r.start)+'</small>')+'</span><span>'+fmt(r.x.shares/(r.x.pm+r.x.fee))+'</span><span>'+fmt(r.odds)+'</span><span>'+cash(r.x.total)+'</span><strong class="'+(old?'old':r.x.roi>0?'green':'red')+'">'+pct(r.x.roi)+(old?' *':'')+'</strong>'+icon('chevron-right')+'</button>'
  }).join('')||'<div class="empty">'+(busy?'Сверяем матчи и цены…':tab==='history'?'История пока пуста':tab==='alerts'?'Свежих сигналов по порогу нет':'Нет подходящих расчётов. Проверьте фильтры и детали поиска.')+'</div>'
  $('side').innerHTML=active?detail(active):'<div class="empty">'+icon('calculator')+'<p>Выберите матч для расчёта</p></div>'
+ if($('detail').open&&dialogKey&&tab!=='history'){
+  const updated=current.find(r=>r.key===dialogKey)
+  const scroll=$('detail').scrollTop
+  $('detail').innerHTML=updated?detail(updated,true):'<button class="close">'+icon('x')+'</button><p>Котировка больше недоступна.</p>'
+  $('detail').scrollTop=scroll
+ }
  $('rows').dataset.expired=visible.filter(stale).length
  if(visible.some(stale))$('counts').textContent+=' · * Цена устарела'
 }
@@ -108,7 +131,7 @@ function openDialog(id,html){
  if(!el.open)el.showModal()
  el.scrollTop=0
 }
-function reset(){generation++;previous.clear();current=[];last=null;render();next=0;if(!busy)scan()}
+function reset(){lastArchive=0;generation++;previous.clear();current=[];last=null;render();next=0;if(!busy)scan()}
 function labels(){
  $('toggle').innerHTML=icon(paused?'play':'pause')+(paused?'Запустить':'Пауза')
  $('status').classList.toggle('off',failed||paused)
@@ -125,11 +148,11 @@ function beep(){
 }
 async function scan(){
  if(busy)return
- busy=true;labels()
+ const started=Date.now();busy=true;if(!current.length)labels()
  const gen=generation,role=$('role').value
  if(!current.length)render()
  try{
-  const res=await fetch('/scan',{method:'POST',headers:{'Content-Type':'application/json','X-Scan':'1'},body:JSON.stringify({direct:true,venue:$('venue').value,game:$('game').value,mode:'',role,budget:prefs.bank,limit:prefs.limit,threshold:prefs.threshold}),signal:AbortSignal.timeout(45000)})
+  const res=await fetch('/scan',{method:'POST',headers:{'Content-Type':'application/json','X-Scan':'1'},body:JSON.stringify({direct:true,stream:true,venue:$('venue').value,game:$('game').value,mode:'',role,budget:prefs.bank,limit:prefs.limit,threshold:prefs.threshold}),signal:AbortSignal.timeout(45000)})
   const data=await res.json()
   if(gen!==generation)return
   if(!res.ok||data.error)throw Error(data.error||'Источник недоступен')
@@ -139,22 +162,31 @@ async function scan(){
    m.values.forEach((x,i)=>{
     if(!x)return
     const venue=$('venue').value,key=[venue,m.id,i,role].join('-')
-    result.push({key,venue,duelPath:m.duelPath,x,at,role,limit:prefs.limit,code:m.slug.split('-')[0],slug:m.slug,title:m.title,format:m.title.match(/BO\d+/i)?.[0]||'Серия',pm:m.teams[i],du:m.teams[1-i],odds:m.odds[1-i],live:m.live,start:m.start*1000,until:Math.min(x.bookTime*1000+20000,m.stamp*1000+(m.live?20000:120000),m.live?Infinity:m.start*1000)})
+    result.push({key,venue,transport:m.transport,stamp:m.stamp,duelPath:m.duelPath,x,at,role,limit:prefs.limit,code:m.slug.split('-')[0],slug:m.slug,title:m.title,format:m.title.match(/BO\d+/i)?.[0]||'Серия',pm:m.teams[i],du:m.teams[1-i],odds:m.odds[1-i],live:m.live,start:m.start*1000,until:Math.min(x.bookTime*1000+20000,m.stamp*1000+(m.live?5000:12000),m.live?Infinity:m.start*1000)})
    })
+  }
+  const old=new Map(current.map(r=>[r.key,r]))
+  for(const r of result){
+   const prior=old.get(r.key)
+   if(!r.x.since&&prior?.x.since){r.x.state='gone';r.ended=at}
+   else if(!r.x.since&&prior?.ended>at-6000){r.x.state='gone';r.ended=prior.ended}
   }
   current=result.sort((a,b)=>b.x.roi-a.x.roi)
   const fresh=new Set(current.filter(r=>!stale(r)&&signal(r)).map(r=>r.key))
-  if([...fresh].some(k=>!previous.has(k)))beep()
+  const changed=[...fresh].some(k=>!previous.has(k))
+  if(changed)beep()
   previous=fresh
-  archive=[...current.map(r=>({...r,key:r.key+'-'+at})),...archive].slice(0,120)
+  if(current.length&&(changed||at-lastArchive>=15000)){
+   archive=[...current.map(r=>({...r,archived:true,key:r.key+'-'+at})),...archive].slice(0,120)
+   save('history',archive);lastArchive=at
+  }
   last=data;failed=false
   $('notice').textContent=data.note||''
-  save('history',archive)
-  $('time').textContent='Обновлено в '+time(at,true)
+  $('time').textContent=(data.ws?'WS':'HTTP')+' · '+time(data.generated*1000,true)
  }catch(e){
   if(gen===generation){failed=true;current=[];last=null;$('notice').textContent=e.message.includes('JSON')?'Сервис временно недоступен. Повторите поиск.':e.message}
  }finally{
-  busy=false;next=Date.now()+Number($('interval').value)*1000;labels();render()
+  busy=false;next=started+Number($('interval').value)*1000;labels();render()
   if(gen!==generation)scan()
  }
 }
@@ -171,7 +203,7 @@ document.addEventListener('click',e=>{
   const r=d.index!=null?visible[+d.index]:visible.find(v=>v.key===selected)
   if(!r)return
   selected=r.key;render()
-  if(d.expand!=null||innerWidth<=1010)openDialog('detail',detail(r,true))
+  if(d.expand!=null||innerWidth<=1010){dialogKey=r.key;openDialog('detail',detail(r,true))}
  }else if(el.id==='more'){
   if(tab==='history'){
    if(confirm('Удалить историю расчётов на этом устройстве?')){archive=[];save('history',archive);render()}
@@ -180,7 +212,7 @@ document.addEventListener('click',e=>{
   openDialog('info','<div class="flex between"><h2>Детали поиска</h2><button class="close">'+icon('x')+'</button></div>'+
   (last?stat(venueName($('venue').value),last.pm)+stat('Duel.com',last.duel)+stat('Совпало матчей',last.found)+stat('Проверено',last.checked)+
   '<p>'+esc(last.leagues.join(' · '))+'</p>'+last.items.map(m=>'<p>'+esc(m.title)+(m.error?'<br>'+esc(m.error):'')+'</p>'+matchLinks({...m,venue:$('venue').value})).join(''):'<p>Пока нет данных.</p>')+
-  '<p>В каждой строке первая команда относится к '+venueName($('venue').value)+', вторая к Duel. Для одного матча возможны два направления. Звёздочка означает, что срок действия цены истёк.</p><a href="/edge/classic.html">Ручной расчёт, диагностика и DuelAPI ↗</a>')
+  '<p>Подтверждение требует новой линии Duel и повторной проверки цены и объёма в стакане. Время рядом со статусом показывает, сколько держится доходность выше порога. Для мейкера исполнение не гарантировано.</p><p>В каждой строке первая команда относится к '+venueName($('venue').value)+', вторая к Duel. Для одного матча возможны два направления. Звёздочка означает, что срок действия цены истёк.</p><a href="/edge/classic.html">Ручной расчёт, диагностика и DuelAPI ↗</a>')
  }
 })
 $('prefs').onsubmit=e=>{
@@ -206,8 +238,9 @@ $('refresh').onclick=scan
 $('toggle').onclick=()=>{paused=!paused;labels();if(!paused)scan()}
 $('interval').onchange=()=>next=Date.now()+Number($('interval').value)*1000
 setInterval(()=>{
- if(!busy&&!paused&&Date.now()>=next&&!document.hidden)scan()
+ if(!busy&&!paused&&Date.now()>=next-30&&!document.hidden)scan()
  if(visible.filter(stale).length!==Number($('rows').dataset.expired)||tab==='alerts'&&visible.some(stale)||$('badge').textContent.startsWith('Сигналы')&&$('badge').textContent!=='Сигналы · '+current.filter(r=>signal(r)&&!stale(r)).length)render()
+ if(paused||Number($('interval').value)>1)render()
  for(const el of document.querySelectorAll('.age'))if(Date.now()>=+el.dataset.until)el.textContent=el.textContent.replace('Снимок','Архивная цена')
 },1000)
 scan()

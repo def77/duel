@@ -34,3 +34,7 @@ aside .hero{margin:10px 0 12px}aside hr{margin:13px 0}aside .stat{margin:10px 0}
 .matchLinks a:hover{border-color:var(--a)}
 @media(max-width:720px){.venue{grid-column:span 2}}
 @media(max-width:720px){#rows[data-venue="predict"] .tr>:nth-child(3):before{content:"Predict"}}
+.team small.life:not(:empty){display:block;font-size:11px}
+.freshness{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--mute);margin:0 0 12px}
+.freshness span:first-child:not(.green){color:#eabb71}
+@media(max-width:720px){.team small.life:not(:empty){font-size:10px}}

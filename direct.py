@@ -36,7 +36,7 @@ def match_path(eid,desc,catalog):
     if str(eid).isdigit() and all(re.fullmatch(r'[a-zA-Z0-9_-]+',v or '') for v in parts):
         return '/'+ '/'.join(parts)+'-'+str(eid)
 
-def feed(fetch,live):
+def snapshot(fetch,live):
     base=BASE.format('live' if live else 'prematch')
     def part(version): return fetch(base+str(int(version)))
     index=part(0)
@@ -50,6 +50,13 @@ def feed(fetch,live):
             for key in catalog: catalog[key].update(page.get(key,{}))
             events.update(page.get('events',{}))
     if not page['snapshot_complete']: raise ValueError('Duel.com вернул неполное расписание.')
+    return events,catalog,page
+
+def feed(fetch,live):
+    events,catalog,page=snapshot(fetch,live)
+    index=page
+    base=BASE.format('live' if live else 'prematch')
+    def part(version): return fetch(base+str(int(version)))
     # Follow the feed cursor. Discard changed lines rather than merging partial prices.
     stamp=page['generated']/1000
     for _ in range(10):
@@ -63,6 +70,9 @@ def feed(fetch,live):
         stamp=min(page['generated']/1000,page['version']/2000)
     if not -3<=time.time()-stamp<=(18 if live else 90):
         raise ValueError('Duel.com вернул устаревшие данные.')
+    return convert_all(events,catalog,live,stamp)
+
+def convert_all(events,catalog,live,stamp):
     result=[]
     for eid,event in events.items():
         try:
@@ -85,6 +95,9 @@ def scan(rows,fetch,compare,budget,mode,game):
             except Exception:
                 warnings.append(('Лайв' if live else 'Прематч')+' Duel.com недоступен или устарел.')
     if len(warnings)==len(jobs): raise ValueError('Duel.com не вернул свежие данные. Повторите поиск.')
+    return evaluate(rows,events,compare,budget,mode,game,warnings)
+
+def evaluate(rows,events,compare,budget,mode,game,warnings):
     def read(path):
         if path=='sports': return [dict(key=k) for k in SPORTS.values()]
         if path.startswith('events/'): return events[path.split('/')[1]]

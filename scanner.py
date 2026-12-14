@@ -39,7 +39,7 @@ def markets():
                     fee = m.get('feeSchedule') or {}
                     if m.get('feesEnabled',True) and ('rate' not in fee or fee.get('exponent')!=1): continue
                     rows[str(m['id'])] = dict(title=e['title'], teams=teams, tokens=tokens, live=live,
-                        start=ts, slug=e['slug'], rate=float(fee.get('rate',0)), rules=m.get('description',''))
+                        start=ts, slug=e['slug'], minimum=float(m.get('orderMinSize') or 5), rate=float(fee.get('rate',0)), rules=m.get('description',''))
             if len(events)<100: break
         cache.update(rows=rows,time=now)
         return rows
@@ -150,6 +150,9 @@ def compare(row, odds, budget, threshold=0, limit=None, role='taker'):
     else:
         with ThreadPoolExecutor(2) as pool:
             books = list(pool.map(book,row['tokens']))
+    return price_books(row,books,odds,budget,threshold,limit,role)
+
+def price_books(row,books,odds,budget,threshold,limit,role):
     now = time.time()
     if any(not -3<=now-int(b['timestamp'])/1000<=20 for b in books):
         raise ValueError('Стакан устарел. Повторите запрос.')
@@ -220,9 +223,13 @@ class Handler(BaseHTTPRequestHandler):
             if q.get('direct') is True:
                 venue=q.get('venue','poly')
                 if venue not in ('poly','predict'): raise ValueError('Выберите площадку')
-                import predict
-                rows=predict.markets() if venue=='predict' else markets()
-                data=direct.scan(rows,get,sized,float(q['budget']),q['mode'],q['game'])
+                if q.get('stream') is True:
+                    import realtime
+                    data=realtime.scan(venue,float(q['budget']),threshold,limit,role,q['game'],q['mode'])
+                else:
+                    import predict
+                    rows=predict.markets() if venue=='predict' else markets()
+                    data=direct.scan(rows,get,sized,float(q['budget']),q['mode'],q['game'])
             else:
                 data=duel.scan(markets(),diagnostics.trace(duel.client(q['key'].strip()),records) if q.get('diagnose') else duel.client(q['key'].strip()),sized,float(q['budget']),q['mode'],q['game'])
             status=200
@@ -271,4 +278,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 if __name__=='__main__':
-    ThreadingHTTPServer(('0.0.0.0',3000),Handler).serve_forever()
+    import sys,os
+    server=ThreadingHTTPServer((os.getenv('EDGEFLOW_HOST','0.0.0.0'),3000),Handler)
+    if '--continuous' in sys.argv:
+        import realtime
+        realtime.start()
+    server.serve_forever()
