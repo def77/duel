@@ -8,7 +8,7 @@ const title=(d,day=true)=>date(day?d:d+'-01').toLocaleDateString('ru',{day:day?'
 const fmt=(n,d=2)=>n.toLocaleString('ru',{minimumFractionDigits:d,maximumFractionDigits:d})
 const sign=n=>n>0?'+':''
 const cls=n=>n>0?'pos':n<0?'neg':''
-let rows=[],visible=[],editing=null,layout=localStorage.getItem('journal-view')||'night'
+let rows=[],visible=[],editing=null,layout=localStorage.getItem('journal-view')==='month'?'month':'night'
 let month='',picked='',rub=false,rate=Number(localStorage.getItem('journal-fx'))||0,busy=false
 const money=(n,signed=false)=> (signed?sign(n):'')+fmt(n*(rub?rate:1)/100)
 const unit=()=>rub?'RUB':'USDT'
@@ -50,25 +50,25 @@ function groups(list,len){
 function graph(days){
  const w=620,h=178,x=68,y=12,b=149
  let running=0
- const seq=days.map(([d,p])=>[d,layout==='night'?(running+=p):p])
+ const seq=days.map(([d,p])=>[d,running+=p])
  if(!seq.length)return '<div class="empty">Нет рассчитанных вилок за период</div>'
- if(layout==='night')seq.unshift(['',0])
+ seq.unshift(['',0])
  const hi=Math.max(1,...seq.map(v=>v[1])),lo=Math.min(0,...seq.map(v=>v[1]))
- const Y=p=>y+(hi-p)/(hi-lo)*(b-y),step=(w-x-14)/(seq.length-(layout==='night'?1:0))
- const X=i=>x+step*(i+(layout==='night'?0:.5))
+ const Y=p=>y+(hi-p)/(hi-lo)*(b-y),step=(w-x-14)/(seq.length-1)
+ const X=i=>x+step*i
  const path=seq.map(([,p],i)=>(i?'L':'M')+X(i)+' '+Y(p)).join(' ')
  let svg='<svg class="graph" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none"><defs><linearGradient id="fill" x2="0" y2="1"><stop stop-color="var(--green)" stop-opacity=".32"/><stop offset="1" stop-color="var(--green)" stop-opacity="0"/></linearGradient></defs>'
  for(let i=0;i<5;i++){
   const p=lo+(hi-lo)*i/4
   svg+='<path d="M'+x+' '+Y(p)+'H620" stroke="var(--line)" stroke-dasharray="4 4"/><text x="58" y="'+(Y(p)+4)+'" text-anchor="end" fill="var(--muted)" font-size="11">'+fmt(p*(rub?rate:1)/100,Math.abs(hi-lo)<500?2:0)+'</text>'
  }
- if(layout==='night')svg+='<path d="'+path+'V'+b+'H'+x+'Z" fill="url(#fill)"/><path d="'+path+'" stroke="var(--green)" stroke-width="2.6" fill="none" stroke-linejoin="round"/>'
- else svg+='<path d="M'+x+' '+Y(0)+'H620" stroke="var(--muted)"/>'
+ svg+='<path d="'+path+'V'+b+'H'+x+'Z" fill="url(#fill)"/><path d="'+path+'" stroke="var(--green)" stroke-width="2.6" fill="none" stroke-linejoin="round"/>'
+
  seq.forEach(([d,p],i)=>{
   if(!d)return
   const label='<title>'+title(d)+' · '+money(p,true)+' '+unit()+'</title>'
-  const width=Math.min(25,step*.64)
-  svg+=layout==='night'?'<circle cx="'+X(i)+'" cy="'+Y(p)+'" r="'+(i===seq.length-1?4:2.6)+'" fill="var(--green)">'+label+'</circle>':'<rect x="'+(X(i)-width/2)+'" y="'+Math.min(Y(p),Y(0))+'" width="'+width+'" height="'+Math.abs(Y(p)-Y(0))+'" rx="3" fill="var(--'+(p<0?'red':'green')+')">'+label+'</rect>'
+
+  svg+='<circle cx="'+X(i)+'" cy="'+Y(p)+'" r="'+(i===seq.length-1?4:2.6)+'" fill="var(--green)">'+label+'</circle>'
   if((seq.length-1-i)%Math.ceil(seq.length/7)===0)svg+='<text x="'+X(i)+'" y="171" text-anchor="middle" fill="var(--muted)" font-size="11">'+d.slice(8)+'.'+d.slice(5,7)+'</text>'
  })
  return svg+'</svg>'
@@ -102,7 +102,7 @@ function calendar(days){
 }
 function render(){
  document.body.className=layout
- document.querySelectorAll('[data-layout]').forEach(b=>b.classList.toggle('on',b.dataset.layout===layout))
+ document.querySelectorAll('[data-layout]').forEach(b=>b.setAttribute('aria-pressed',String(b.classList.toggle('on',b.dataset.layout===layout))))
  $('usd').classList.toggle('on',!rub);$('rub').classList.toggle('on',rub)
  $('fx').hidden=!rub;$('fx').textContent='Курс '+rate
  const search=$('search').value.toLowerCase(),filter=$('status').value,place=$('place').value
@@ -112,7 +112,7 @@ function render(){
  const kpi=(title,val,sub,c='')=>'<section class="card kpi"><span>'+title+'</span><strong class="'+c+'">'+val+'</strong><small>'+sub+'</small></section>'
  const metrics='<div class="kpis">'+kpi('Чистая прибыль · '+unit(),money(s.p,true),days.filter(d=>d[1]>0).length+' дн. в плюсе · '+days.filter(d=>d[1]<0).length+' в минусе',cls(s.p))+kpi('Доходность',s.roi,'ROI за период',cls(s.p))+kpi('Оборот · '+unit(),money(s.s),'Рассчитано вилок · '+s.n)+kpi('В работе · '+unit(),money(sum(open,stake)),'Открыто вилок · '+open.length)+'</div>'
  const bars=breakdown(visible,s.s)
- $('report').innerHTML=layout==='month'?calendar(days)+'<div>'+metrics+bars+'</div>':metrics+'<div class="charts"><section class="card plot"><h2>'+(layout==='night'?'Накопленная прибыль':'Прибыль по дням')+'</h2><span class="sub">Дни с расчётами · '+unit()+'</span>'+graph(days)+'</section>'+bars+'</div>'
+ $('report').innerHTML=layout==='month'?calendar(days)+'<div>'+metrics+bars+'</div>':metrics+'<div class="charts"><section class="card plot"><h2>Накопленная прибыль</h2><span class="sub">Дни с расчётами · '+unit()+'</span>'+graph(days)+'</section>'+bars+'</div>'
  const list=picked?visible.filter(r=>r.when.startsWith(picked)):visible
  $('size').textContent=list.length
  $('list').innerHTML=[...groups(list,+$('group').value)].map(([key,part])=>{
@@ -214,10 +214,6 @@ document.addEventListener('click',e=>{
  const d=b.dataset
  if(d.layout){
   layout=d.layout;localStorage.setItem('journal-view',layout);picked=''
-  if(layout==='month'&&$('from').value.slice(0,7)!==month){
-   $('from').value=month+'-01'
-   clearPeriod()
-  }
  }
  else if(d.days)period(+d.days)
  else if(d.edit)return edit(rows.find(r=>r.id===+d.edit))
@@ -254,7 +250,6 @@ document.addEventListener('visibilitychange',()=>{
  if(!document.hidden&&!$('editor').open&&!busy)load()
 })
 period(30)
-if(layout==='month'){$('from').value=month+'-01';clearPeriod()}
 load().then(()=>{
  if(new URLSearchParams(location.search).has('new')){
   edit(JSON.parse(sessionStorage.getItem('edge-draft')||'{}'))
