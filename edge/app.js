@@ -72,6 +72,7 @@ let dialogKey='',lastArchive=0,dialogRow,customAmount=false,bookPrice=null,throu
 // Size the selected direction against the current book, independent of scanner settings.
 function sizeOrder(r,amount,maker,price=null,cumulative=false){
  const x=r.x, cap=+r.limit>0?+r.limit*r.odds:Infinity
+ const fills=[]
  let shares=0,pm=0,fee=0,worstAsk=0
  if(maker){
   const bid=price??x.avg
@@ -86,13 +87,14 @@ function sizeOrder(r,amount,maker,price=null,cumulative=false){
    const left=amount-pm-fee-shares/r.odds
    const take=Math.min(n,cap-shares,left/(p+f+1/r.odds))
    if(take<=1e-10)break
+   fills.push([p,take])
    shares+=take;pm+=take*p;fee+=take*f;worstAsk=p
    if(take<n)break
   }
  }
  if(!shares||shares+1e-9<x.minimum||((!maker||r.venue==='predict')&&pm<1-1e-9))return null
  const duel=shares/r.odds,total=pm+fee+duel,avg=pm/shares
- return {shares,pm,fee,duel,total,avg,profit:shares-total,roi:100*(shares/total-1),
+ return {fills,shares,pm,fee,duel,total,avg,profit:shares-total,roi:100*(shares/total-1),
          bestAsk:x.bestAsk,worstAsk,slippage:worstAsk?avg-x.bestAsk:0}
 }
 function resizeOrder(r,amount,price=null,cumulative=false){
@@ -114,6 +116,7 @@ function resizeOrder(r,amount,price=null,cumulative=false){
 function openCalculation(r){
  dialogKey=r.key;dialogRow=r;customAmount=false;bookPrice=null;through=false
  const box=$('detail')
+ box.classList.remove('amountInvalid')
  box.innerHTML=detail(r,true)
  if(r.x.feeRate!=null){
   box.firstElementChild.insertAdjacentHTML('beforeend',
@@ -147,23 +150,23 @@ function updateDetail(r){
    }
   }
  }else if(document.activeElement!==field)field.value=fmt(r.x.total)
- field.setAttribute('aria-invalid',String(!!message))
+ field.setAttribute('aria-invalid',String(!!message&&!!r&&shown!==null))
  $('amountMessage').textContent=message
  box.classList.toggle('amountInvalid',!!message)
- if(message){
-  if(r&&bookPrice!==null){
-   const params=box.querySelector('.params')
-   params.innerHTML=depthPanel(r,true)
-   params.style.visibility='visible'
-  }else box.querySelector('.params').style.visibility=''
-  return
- }
- // Preserve the actual input node, caret, keyboard and scroll during live updates.
- const scroll=box.scrollTop
+ const scroll=box.scrollTop,depthScroll=box.querySelector('.depthList')?.scrollTop||0
  const focused=document.activeElement?.dataset
- const fragment=document.createElement('template')
- fragment.innerHTML=detail(shown,true,true)
- for(const cls of ['.summary','.params'])box.querySelector(cls).replaceWith(fragment.content.querySelector(cls))
+ const params=box.querySelector('.params')
+ if(message){
+  // Never leave an old quote or its confirmation on screen after liquidity vanishes.
+  params.innerHTML=r?depthPanel(r,true):''
+  box.querySelector('.summary').querySelectorAll(':scope > :not(.hero)').forEach(el=>el.remove())
+ }else{
+  const fragment=document.createElement('template')
+  fragment.innerHTML=detail(shown,true,true)
+  for(const cls of ['.summary','.params'])box.querySelector(cls).replaceWith(fragment.content.querySelector(cls))
+ }
+ const list=box.querySelector('.depthList')
+ if(list)list.scrollTop=depthScroll
  if(focused?.price)box.querySelector('[data-price="'+focused.price+'"]')?.focus({preventScroll:true})
  if(focused?.priceMode)box.querySelector('[data-price-mode="'+focused.priceMode+'"]')?.focus({preventScroll:true})
  box.scrollTop=scroll
@@ -178,9 +181,20 @@ function depthPanel(r,unavailable=false){
   (maker?'':'<button data-price-mode="through" aria-pressed="'+through+'">До '+cent(bookPrice)+'</button>')+
   '<button data-price-mode="auto">Авто</button></div>':''
  const hint=!enabled?'Цена и количество долей':!selected?'Нажмите на цену для пересчёта вилки.':maker?'Объём на уровне показывает очередь заявок.':through?'Покупка от лучшей цены до выбранной включительно.':'Расчёт только по выбранной цене. При исполнении возможна цена лучше.'
- const preview=selected&&unavailable?'<p class="sizeWarning">Нет объёма для расчёта. Выберите другую цену или нажмите «Авто».</p>':selected?'<div class="depthResult flex between"><span>'+cent(r.x.avg)+' × '+fmt(r.x.shares)+' долей</span><b class="'+(r.x.profit>0?'green':'red')+'">'+pct(r.x.roi)+' · '+(r.x.profit<0?'−':'+')+cash(Math.abs(r.x.profit))+'</b></div>':''
+ const preview=selected&&!unavailable?'<div class="depthResult flex between"><span>'+cent(r.x.avg)+' × '+fmt(r.x.shares)+' долей</span><b class="'+(r.x.profit>0?'green':'red')+'">'+pct(r.x.roi)+' · '+(r.x.profit<0?'−':'+')+cash(Math.abs(r.x.profit))+'</b></div>':''
+ let allocation=r.x.fills
+ if(!allocation&&!unavailable&&!maker){
+  let remaining=r.x.shares
+  allocation=levels.map(([p,n])=>{const used=Math.min(n,remaining);remaining-=used;return [p,used]})
+ }
+ const fills=new Map(unavailable?[]:allocation||[])
+ const split=!maker&&enabled
+ const rows=levels.map(([v,n])=>{
+  const used=fills.get(v)||0
+  return '<button type="button" class="depth'+(used?' used':'')+'" '+(enabled?'data-price="'+Number(v)+'"':'disabled')+' aria-pressed="'+(bookPrice===v)+'" style="--n:'+n/max*100+'%"><span>'+cent(v)+'</span><b>'+fmt(n)+'</b>'+(split?'<span class="fillQty">'+(used?fmt(used):'—')+'</span>':'')+'</button>'
+ }).join('')
  return '<h2>Стакан · '+(maker?'покупки':'продажи')+'</h2>'+controls+'<p>'+hint+'</p>'+preview+
-  levels.slice(0,8).map(([v,n])=>'<button type="button" class="depth flex between" '+(enabled?'data-price="'+Number(v)+'"':'disabled')+' aria-pressed="'+(bookPrice===v)+'" style="--n:'+n/max*100+'%"><span>'+cent(v)+'</span><b>'+fmt(n)+'</b></button>').join('')
+  '<div class="orderDepth'+(split?' splitDepth':'')+'"><div class="depthLabels"><span>Цена</span><span>'+(maker?'В очереди':'Доступно')+'</span>'+(split?'<span>К покупке</span>':'')+'</div><div class="depthList">'+rows+'</div></div>'
 }
 function detail(r,expanded=false,bodyOnly=false){
  const x=r.x,maker=x.role==='maker',color=x.roi>0?'green':'red'
@@ -192,7 +206,7 @@ function detail(r,expanded=false,bodyOnly=false){
  (r.notice?'<p class="sizeWarning">'+esc(r.notice)+'</p>':'')+
  '<p class="hint age warning" data-until="'+r.until+'">'+(stale(r)?'Архивная цена · ':'Снимок · ')+date(r.at)+' '+time(r.at,true)+' МСК</p><hr>'+
  freshness(r)+matchLinks(r)+chart(r)+'<hr>'+leg(venueName(r.venue),r.pm,cent(x.avg),x.pm+x.fee)+leg('Duel',r.du,'×'+fmt(r.odds),x.duel)+
- '<div class="bar" style="--part:'+100*(x.pm+x.fee)/x.total+'%"></div>'+stat('Всего',cash(x.total))+stat('Объём покупки',fmt(x.shares)+' долей')+stat('Комиссия в сумме покупки',cash(x.fee))+
+ '<div class="bar" style="--part:'+100*(x.pm+x.fee)/x.total+'%"></div>'+(r.x.feeRate==null?stat('Всего',cash(x.total)):'<button type="button" class="editTotal flex between" data-edit-total title="Изменить сумму вилки"><span>Всего</span><b>'+cash(x.total)+' <span>✎</span></b></button>')+stat('Объём покупки',fmt(x.shares)+' долей')+stat('Комиссия в сумме покупки',cash(x.fee))+
  (maker?stat('Уже заявлено по цене',fmt(x.queued)+' долей'):stat('Проскальзывание',cent(x.slippage)))+
  '<p class="hint">'+warning+'</p></div>'+
  (expanded?'<div class="params"><hr><h2>Параметры заявки</h2>'+stat('Площадка Duel · лимит',r.limit?cash(+r.limit):'Неизвестен')+
@@ -304,6 +318,16 @@ document.addEventListener('click',e=>{
  const el=e.target.closest('button')
  if(!el)return
  const d=el.dataset
+ if(d.editTotal!=null){
+  if(!$('detail').open){
+   const r=visible.find(v=>v.key===selected)
+   if(!r)return
+   openCalculation(r)
+  }
+  $('forkAmount')?.focus()
+  $('forkAmount')?.select()
+  return
+ }
  if(d.price!=null||d.priceMode){
   if(!dialogRow)return
   if(d.price!=null)bookPrice=+d.price===bookPrice?null:+d.price

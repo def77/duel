@@ -50,8 +50,7 @@ aside .hero{margin:10px 0 12px}aside hr{margin:13px 0}aside .stat{margin:10px 0}
 #amountMessage,.sizeWarning{color:#ffca88;font-size:13px;line-height:1.45}
 #amountMessage{grid-column:1/-1;margin-top:12px}
 #amountMessage:empty{display:none}
-#detail.amountInvalid .summary>:not(.hero),#detail.amountInvalid .params{visibility:hidden}
-#detail.amountInvalid .amountBox{border-color:#ffca88}
+.amountBox:has([aria-invalid=true]){border-color:#ffca88}
 @media(max-width:650px){
  .amountEdit{order:3;flex:1 0 100%;justify-content:space-between;font-size:12px;gap:6px}
  .amountBox{flex:1;min-width:0;padding:0 8px}
@@ -67,3 +66,16 @@ aside .hero{margin:10px 0 12px}aside hr{margin:13px 0}aside .stat{margin:10px 0}
 .priceModes button[aria-pressed=true]{background:#153b34;border-color:var(--a);color:var(--a)}
 .depthResult{margin:12px 0;font-size:13px;flex-wrap:wrap;gap:6px}
 @media(max-width:650px){#detail button.depth{min-height:40px}}
+.editTotal{width:100%;height:auto;padding:5px 0;background:none;border:0;color:var(--mute);font-size:14px}
+.editTotal b{color:var(--ink)}
+.editTotal b span,.editTotal:hover b{color:var(--a)}
+.depthList{max-height:305px;overflow:auto;overscroll-behavior:contain}
+.orderDepth{--cols:1fr 1fr}
+.splitDepth{--cols:.8fr 1.15fr 1.05fr}
+.depthLabels,#detail button.depth{display:grid;grid-template-columns:var(--cols);text-align:right;gap:6px;align-items:center}
+.depthLabels{color:var(--mute);font-size:11px;padding:3px 11px}
+.depthLabels>:first-child,#detail button.depth>:first-child{text-align:left}
+.fillQty{color:var(--mute)}
+.used .fillQty{color:var(--a)}
+#detail.amountInvalid .params:empty{display:none}
+button.editTotal{justify-content:space-between}
