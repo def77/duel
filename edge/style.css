@@ -38,3 +38,23 @@ aside .hero{margin:10px 0 12px}aside hr{margin:13px 0}aside .stat{margin:10px 0}
 .freshness{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--mute);margin:0 0 12px}
 .freshness span:first-child:not(.green){color:#eabb71}
 @media(max-width:720px){.team small.life:not(:empty){font-size:10px}}
+
+#detail>.between:first-child{flex-wrap:wrap;gap:12px}
+#detail .close{order:2}
+.amountEdit,.amountBox{display:flex;align-items:center;gap:10px}
+.amountEdit{margin-left:auto;font-size:13px;font-weight:580}
+.amountBox{background:#0b121a;border:var(--line);border-radius:9px;padding:0 12px;gap:6px;color:var(--a)}
+.amountBox:focus-within{border-color:var(--a)}
+#forkAmount{width:106px;height:38px;outline:none;border:none;background:none;color:var(--ink);font-size:16px;font-variant-numeric:tabular-nums}
+#amountReset{font-size:12px;height:40px;padding:0 11px;color:var(--a)}
+#amountMessage,.sizeWarning{color:#ffca88;font-size:13px;line-height:1.45}
+#amountMessage{grid-column:1/-1;margin-top:12px}
+#amountMessage:empty{display:none}
+#detail.amountInvalid .summary>:not(.hero),#detail.amountInvalid .params{visibility:hidden}
+#detail.amountInvalid .amountBox{border-color:#ffca88}
+@media(max-width:650px){
+ .amountEdit{order:3;flex:1 0 100%;justify-content:space-between;font-size:12px;gap:6px}
+ .amountBox{flex:1;min-width:0;padding:0 8px}
+ #forkAmount{width:100%;min-width:0}
+ #amountReset{padding:0 7px}
+}
