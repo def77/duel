@@ -1,0 +1,343 @@
+"""Private Telegram companion for the existing localhost Edgeflow scanner."""
+import json
+import os
+import re
+import secrets
+import time
+from pathlib import Path
+from urllib.parse import quote
+from urllib.request import build_opener, HTTPRedirectHandler, Request
+
+VENUES = {'poly':('Polymarket','https://polymarket.com/event/'),
+          'predict':('Predict.fun','https://predict.fun/market/')}
+HELP = ('Edgeflow · /settings — фильтры\n'
+        '/now — текущие вилки\n/journal — журнал и расчёт исходов\n'
+        '/budget 100 — бюджет в $\n/roi 0,5 — порог в процентах\n'
+        '/pause — пауза уведомлений\n/resume — включить\n/status — состояние')
+GAMES={'cs2':'CS2','dota2':'Dota 2','val':'Valorant','lol':'LoL','codmw':'CoD','rl':'Rocket League'}
+CHOICES={'venue':{'both':'Обе','poly':'Polymarket','predict':'Predict.fun'},
+         'mode':{'':'Все','0':'Прематч','1':'Лайв'},
+         'role':{'taker':'Тейкер','maker':'Мейкер','improve':'Мейкер +1 шаг'}}
+NUMBERS={'roi':('Порог %',0,100000),'budget':('Бюджет $',1,1000000),
+         'minimum':('Мин. сумма $',0,1000000),'limit':('Лимит Duel $',0,1000000)}
+MENU = dict(keyboard=[['/now','/journal'],['⚙ Настройки','/status'],['/pause','/resume']],resize_keyboard=True)
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        return None
+
+
+http = build_opener(NoRedirect)
+
+
+def request(url,data=None,timeout=6):
+    body = None if data is None else json.dumps(data).encode()
+    req = Request(url,body,{'Content-Type':'application/json','X-Scan':'1'})
+    with http.open(req,timeout=timeout) as response:
+        return json.load(response)
+
+
+def telegram(token,method,**params):
+    result = request('https://api.telegram.org/bot'+token+'/'+method,params,params.get('timeout',0)+7)
+    if not result.get('ok'):
+        raise ValueError('Telegram')
+    return result['result']
+
+
+def local(path,data=None):
+    return request('http://127.0.0.1:3000/'+path,data)
+
+
+def owner_message(msg,uid):
+    chat=msg.get('chat',{})
+    return chat.get('type')=='private' and chat.get('id')==uid and msg.get('from',{}).get('id')==uid
+
+
+def signals(data,s,now):
+    rows=[]
+    for m in data.get('items',[]):
+        if m.get('error') or m.get('venue') not in VENUES:
+            continue
+        if s['venue'] not in ('both',m['venue']) or m['slug'].split('-')[0] not in s['games']:
+            continue
+        if s['mode'] and bool(int(s['mode']))!=m['live']:
+            continue
+        for i,x in enumerate(m.get('values',[])):
+            maker=s['role']!='taker'
+            if not x or x.get('role')!=('maker' if maker else 'taker'):
+                continue
+            if x.get('state')!=('maker' if maker else 'confirmed') or x['total']+1e-8<s['minimum']:
+                continue
+            until=min(x['bookTime']+20,m['stamp']+(5 if m['live'] else 12))
+            if not maker:
+                until=min(until,x['verifiedUntil'])
+            if not m['live']:
+                until=min(until,m['start'])
+            if now>=until or x['profit']<=0 or x['roi']+1e-9<s['roi']:
+                continue
+            rows.append((f"{m['venue']}-{m['id']}-{i}-{s['role']}",m,i,x,until))
+    return sorted(rows,key=lambda s:-s[3]['roi'])
+
+
+def card(signal,ref):
+    _,m,i,x,_=signal
+    name,base=VENUES[m['venue']]
+    a,b=m['teams'][i],m['teams'][1-i]
+    cost=x['pm']+x['fee']
+    odds=m['odds'][1-i]
+    mode='Лайв' if m['live'] else 'Прематч'
+    stamp=time.strftime('%H:%M:%S',time.gmtime(m['stamp']+10800))
+    role='Мейкер · исполнение не гарантировано' if x['role']=='maker' else 'Тейкер'
+    text=(f"🟢 +{x['roi']:.2f}% · расчёт +${x['profit']:.2f}\n"
+          f"{m['title'][:240]}\n{mode} · {role} · {stamp} МСК\n\n"
+          f"{name} · {a} · {x['avg']*100:.2f} ¢ · ${cost:.2f}\n"
+          f"Duel · {b} · ×{odds:g} · ${x['duel']:.2f}\n"
+          f"Всего ${x['total']:.2f} · комиссия ${x['fee']:.2f} включена\n"
+          "Сверь цены и лимиты перед ставкой.")
+    links=[dict(text=name+' ↗',url=base+quote(m['slug'],safe=''))]
+    path=m.get('duelPath') or ''
+    if re.fullmatch(r'/[a-zA-Z0-9_/-]+-\d+',path):
+        links.append(dict(text='Duel ↗',url='https://duel.com/sports?bt-path='+path))
+    buttons=[links,[dict(text='В журнал',callback_data='save:'+ref)]]
+    draft=dict(match=(a+' · '+b)[:240],market='Победитель серии',a=name,b='Duel',
+               mode='live' if m['live'] else 'pre',status='open',pa=0,pb=0,
+               sa=round(cost*100),sb=round(x['duel']*100),oa=round(x['shares']/cost*1e6),
+               ob=round(odds*1e6),memo=f'TG {ref} · {role} · комиссия {x["fee"]:.2f} включена')
+    return text,dict(inline_keyboard=buttons),draft
+
+
+def profit(row):
+    k=row['status']
+    if k not in ('a','b','manual'):
+        return 0
+    payout=row['pa']+row['pb'] if k=='manual' else (row['s'+k]*row['o'+k]+500000)//1000000
+    return payout-row['sa']-row['sb']
+
+
+class Bot:
+    def __init__(self,config,path):
+        self.uid=config['uid']
+        self.token=config['token']
+        self.path=path
+        self.s=dict(budget=100,roi=.5,minimum=0,limit=0,venue="both",games=list(GAMES),mode="",role="taker",paused=False,seen={},drafts={},offset=config['offset'])
+        if path.exists():
+            saved=json.loads(path.read_text())
+            if saved.get('uid')==self.uid and saved.get('bot')==config['bot']:
+                self.s.update(saved)
+                self.s['offset']=max(config['offset'],self.s['offset'])
+        self.s.update(uid=self.uid,bot=config['bot'])
+        self.last=0
+
+    def persist(self):
+        tmp=self.path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(self.s,ensure_ascii=False))
+        tmp.replace(self.path)
+
+    def send(self,text,buttons=None):
+        delay=1.05-(time.monotonic()-self.last)
+        if delay>0:
+            time.sleep(delay)
+        telegram(self.token,'sendMessage',chat_id=self.uid,text=text,reply_markup=buttons or MENU)
+        self.last=time.monotonic()
+
+    def scan(self):
+        data=local('scan',dict(direct=True,stream=True,venue='both',game='all',mode='',
+                               role=self.s['role'],budget=self.s['budget'],
+                               limit=self.s['limit'] or None,threshold=self.s['roi']))
+        return signals(data,self.s,time.time()),data
+
+    def notify(self,manual=False):
+        rows,data=self.scan()
+        now=time.time()
+        seen=self.s['seen']
+        active={s[0] for s in rows}
+        self.s['seen']={k:t for k,t in seen.items() if k in active or now-t<120}
+        drafts=self.s['drafts']
+        self.s['drafts']={k:v for k,v in drafts.items() if now-v['at']<86400}
+        for key in active.intersection(self.s['seen']):
+            self.s['seen'][key]=now
+        sent=0
+        for signal in rows:
+            key=signal[0]
+            if not manual and key in self.s['seen']:
+                continue
+            ref=secrets.token_hex(7)
+            text,buttons,row=card(signal,ref)
+            if time.time()+max(0,1.05-(time.monotonic()-self.last))>=signal[-1]:
+                continue
+            self.s['drafts'][ref]=dict(at=now,row=row)
+            self.send(text,buttons)
+            self.s['seen'][key]=now
+            self.persist()
+            sent+=1
+            if sent>=(5 if manual else 1):
+                break
+        if manual and not sent:
+            self.send(data.get('error') or 'Сейчас нет свежих вилок по фильтру.\n'+data.get('note',''))
+
+    def journal(self,page=0):
+        rows=local('api/journal')['rows']
+        opened=[r for r in rows if r['status']=='open']
+        text=[f"Журнал · открыто {len(opened)} из {len(rows)}",
+              f"Итог закрытых за всё время {sum(map(profit,rows))/100:+.2f} USDT"]
+        buttons=[]
+        for r in opened[page*5:page*5+5]:
+            text.append(f"#{r['id']} {r['match']} · {(r['sa']+r['sb'])/100:.2f} USDT")
+            buttons.append([dict(text=f"#{r['id']} · {r['match'][:36]} · исход",callback_data=f"pick:{r['id']}:{r['rev']}")])
+        if len(opened)>(page+1)*5:
+            buttons.append([dict(text='Дальше',callback_data=f'page:{page+1}')])
+        if not opened:
+            for r in rows[:5]:
+                text.append(f"#{r['id']} {r['match']} · {profit(r)/100:+.2f} USDT")
+        self.send('\n'.join(text),dict(inline_keyboard=buttons) if buttons else MENU)
+
+    def action(self,action):
+        parts=action.split(':')
+        if parts[0] in ('set','game','number','toggle'):
+            return self.change(parts)
+        if parts[0]=='page':
+            return self.journal(int(parts[1]))
+        rows=local('api/journal')['rows']
+        if parts[0]=='save':
+            draft=self.s['drafts'].get(parts[1])
+            if not draft or time.time()-draft['at']>=86400:
+                return self.send('Снимок устарел. Добавь запись на сайте.')
+            if draft.get('saved') or any(r['memo']==draft['row']['memo'] for r in rows):
+                return self.send('Уже добавлено в журнал.')
+            when=time.strftime('%Y-%m-%dT%H:%M',time.gmtime(time.time()+10800))
+            local('api/journal',dict(action='save',row=dict(draft['row'],when=when)))
+            draft['saved']=True
+            self.persist()
+            return self.send('Снимок добавлен в журнал. Ставки не размещались. Проверь суммы на сайте.')
+        row=next((r for r in rows if str(r['id'])==parts[1] and str(r['rev'])==parts[2] and r['status']=='open'),None)
+        if not row:
+            return self.send('Запись уже изменилась. Открой /journal.')
+        if parts[0]=='pick':
+            options=[('a',row['a']),('b',row['b']),('void','Возврат обеих')]
+            buttons=[[dict(text=label,callback_data=f"close:{row['id']}:{row['rev']}:{k}") for k,label in options]]
+            return self.send(f"#{row['id']} {row['match']}\nГде выиграла ставка?",dict(inline_keyboard=buttons))
+        if parts[0]=='close' and parts[3] in ('a','b','void'):
+            row['status']=parts[3]
+            local('api/journal',dict(action='save',id=row['id'],rev=row['rev'],row=row))
+            self.send(f"Закрыто #{row['id']} · {profit(row)/100:+.2f} USDT")
+
+    def settings(self):
+        def button(label,command,active=False):
+            return dict(text=('✓ ' if active else '')+label,callback_data=command)
+        s=self.s
+        buttons=[]
+        for field,choices in CHOICES.items():
+            buttons.append([button(v,f'set:{field}:{k}',s[field]==k) for k,v in choices.items()])
+        games=[button(v,'game:'+k,k in s['games']) for k,v in GAMES.items()]
+        buttons.extend([games[:3],games[3:],[button('Все игры','game:all',len(s['games'])==len(GAMES))]])
+        nums=[button(label+' · '+('нет' if k=='limit' and not s[k] else f'{s[k]:g}'),'number:'+k)
+              for k,(label,_,_) in NUMBERS.items()]
+        buttons.extend([nums[:2],nums[2:],[button('Включить уведомления' if s['paused'] else 'Пауза','toggle')]])
+        self.send('Настройки Telegram · ✓ выбрано\nМожно выбрать несколько игр. '
+                  'Минимальная сумма — на обе площадки вместе.\n'
+                  'Тейкер — только подтверждённые вилки. Мейкер — расчёт при исполнении заявки.',
+                  dict(inline_keyboard=buttons))
+
+    def change(self,parts):
+        s=self.s
+        s.pop('input',None)
+        if parts[0]=='set':
+            _,field,value=parts
+            if value not in CHOICES[field]:
+                return
+            s[field]=value
+        elif parts[0]=='game':
+            game=parts[1]
+            if game=='all':
+                s['games']=list(GAMES)
+            elif game in GAMES:
+                if game in s['games'] and len(s['games'])==len(GAMES):
+                    s['games']=[game]
+                elif game in s['games'] and len(s['games'])>1:
+                    s['games'].remove(game)
+                elif game not in s['games']:
+                    s['games'].append(game)
+        elif parts[0]=='number':
+            label,low,high=NUMBERS[parts[1]]
+            s['input']=parts[1]
+            return self.send(f'{label} · введи число от {low} до {high}.'+
+                             (' 0 — без лимита.' if parts[1]=='limit' else '')+' /cancel — отменить')
+        elif parts[0]=='toggle':
+            s['paused']=not s['paused']
+        self.settings()
+
+    def handle(self,update):
+        cb=update.get('callback_query')
+        if cb:
+            msg=cb.get('message',{})
+            if not owner_message({'chat':msg.get('chat',{}),'from':cb.get('from',{})},self.uid):
+                return
+            telegram(self.token,'answerCallbackQuery',callback_query_id=cb['id'])
+            return self.action(cb['data'])
+        msg=update.get('message',{})
+        if not owner_message(msg,self.uid):
+            return
+        text=msg.get('text','').strip()
+        cmd,_,arg=text.partition(' ')
+        field=self.s.pop('input',None)
+        if cmd=='/start':
+            self.send(HELP)
+            return self.settings()
+        if cmd in ('/settings','/cancel') or text=='⚙ Настройки':
+            return self.settings()
+        if cmd=='/now':
+            return self.notify(True)
+        if cmd=='/journal':
+            return self.journal()
+        if cmd in ('/pause','/resume'):
+            self.s['paused']=cmd=='/pause'
+            return self.send('Уведомления приостановлены.' if self.s['paused'] else 'Уведомления включены.')
+        if cmd=='/status':
+            rows,data=self.scan()
+            lines=['Пауза' if self.s['paused'] else 'Уведомления включены',f'Вилок по фильтру · {len(rows)}']
+            for v,(name,_) in VENUES.items():
+                lines.append(name+' · совпало '+str(data.get('venues',{}).get(v,{}).get('found','—')))
+            return self.send('\n'.join(lines+[data.get('error') or data.get('note','')]))
+        if cmd.lstrip('/') in NUMBERS and cmd.startswith('/'):
+            field=cmd[1:]
+        elif field and not text.startswith('/'):
+            arg=text
+        else:
+            return self.send(HELP)
+        _,lo,hi=NUMBERS[field]
+        arg=arg.strip().replace(',','.')
+        if not re.fullmatch(r'\d{1,7}(?:\.\d{1,2})?',arg) or not lo<=float(arg)<=hi:
+            return self.change(['number',field])
+        value=float(arg)
+        if (field=='budget' and value<self.s['minimum']) or (field=='minimum' and value>self.s['budget']):
+            return self.send('Минимальная сумма не может превышать бюджет. Открой /settings.')
+        self.s[field]=value
+        self.settings()
+
+    def run(self):
+        while True:
+            try:
+                updates=telegram(self.token,'getUpdates',offset=self.s['offset'],timeout=1,limit=10,
+                                 allowed_updates=['message','callback_query'])
+                for update in updates:
+                    try:
+                        self.handle(update)
+                    except Exception as exc:
+                        print('Ошибка команды',type(exc).__name__,flush=True)
+                        try:
+                            self.send('Не удалось выполнить команду. Проверь /status или /journal.')
+                        except Exception:
+                            pass
+                    self.s['offset']=update['update_id']+1
+                    self.persist()
+                if not self.s['paused']:
+                    self.notify()
+            except Exception as exc:
+                print('Ошибка подключения',type(exc).__name__,flush=True)
+                time.sleep(3)
+
+
+if __name__=='__main__':
+    config=json.loads((Path(os.environ['CREDENTIALS_DIRECTORY'])/'telegram.json').read_text())
+    Bot(config,Path(os.environ['STATE_DIRECTORY'])/'settings.json').run()

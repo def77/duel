@@ -1,0 +1,21 @@
+[Unit]
+Description=Edgeflow private Telegram bot
+After=network-online.target edgeflow.service
+Wants=network-online.target edgeflow.service
+
+[Service]
+DynamicUser=yes
+StateDirectory=edgeflow-telegram
+LoadCredential=telegram.json:/etc/edgeflow/telegram.json
+WorkingDirectory=/opt/edgeflow/app
+ExecStart=/usr/bin/python3 -I -u /opt/edgeflow/app/telegram_bot.py
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target
