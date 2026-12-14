@@ -9,7 +9,7 @@ mode=${2:-full}
 install_scanner() {
 source /etc/os-release
 [[ $ID == ubuntu && $VERSION_ID == 24.04 && $EUID == 0 ]] || { echo "Нужна Ubuntu 24.04 и root"; exit 1; }
-rev=e768a0763595e099d0cbaaf436ecbf3e174fe15b
+rev=368431898cb5612a5f8300825746d54f55698ac5
 base=/opt/edgeflow
 if [[ $mode == --https-only ]]; then
   [[ -f $base/.edgeflow-managed && -f $base/.web-managed ]] || { echo "Не найдена установка Edgeflow"; return 1; }
