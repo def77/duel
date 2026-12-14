@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import direct
 import predict
+import predict_api
 import scanner
 
 URLS = {'poly':'wss://ws-subscriptions-clob.polymarket.com/ws/market',
@@ -90,7 +91,10 @@ def subscribe(venue,rows,publish,changed):
     minimum={t:r['minimum'] for r in rows.values() for t in r.get('tokens',[])}
     req=(dict(type='market',assets_ids=list(minimum)) if venue=='poly' else
          dict(method='subscribe',requestId=1,params=['predictOrderbook/'+k for k in rows]))
-    with connect(URLS[venue],open_timeout=7,close_timeout=1,ping_interval=5,ping_timeout=5,
+    headers = None
+    if venue=='predict' and any(r.get('official') for r in rows.values()):
+        headers = {'x-api-key':predict_api.client.key}
+    with connect(URLS[venue],additional_headers=headers,open_timeout=7,close_timeout=1,ping_interval=5,ping_timeout=5,
                  max_size=8000000) as ws:
         ws.send(json.dumps(req))
         ping=time.monotonic()
@@ -166,6 +170,9 @@ class Engine:
         self.online=False
         self.wake=threading.Event()
         self.guard=threading.Lock()
+        self.book_note=''
+        if venue=='predict' and predict_api.client.key:
+            launch(self.batch_books)
         for job in (self.catalog,self.socket,self.run): launch(job)
 
     def catalog(self):
@@ -197,7 +204,7 @@ class Engine:
                 subscribe(self.venue,rows,publish,lambda: rows is not self.targets)
                 retry=1
             except Exception as exc:
-                logging.warning('%s socket: %s',self.venue,str(exc)[:100])
+                logging.warning('%s socket: %s',self.venue,type(exc).__name__)
                 retry=1 if self.online else min(30,retry*2)
             finally:
                 self.online=False
@@ -205,7 +212,32 @@ class Engine:
                 self.wake.set()
             time.sleep(retry)
 
+    def batch_books(self):
+        while True:
+            rows = {k:r for k,r in self.targets.items() if r.get('official')}
+            if not rows:
+                self.book_note=''
+                time.sleep(.5)
+                continue
+            keys = list(rows)
+            try:
+                for i in range(0,len(keys),100):
+                    ids = keys[i:i+100]
+                    start = time.time()
+                    data = predict_api.client.books(ids)
+                    for k in ids:
+                        if self.targets.get(k) != rows[k]:
+                            continue
+                        books = predict.convert(rows[k],data[k]) if k in data else None
+                        self.http[k] = (start,books)
+                    self.wake.set()
+                self.book_note='' if data else 'API не вернул стаканы.'
+            except Exception as exc:
+                self.book_note=str(exc) if isinstance(exc,predict_api.APIError) else 'Ошибка стаканов API.'
+            time.sleep(3)
+
     def refresh(self,k,row,interval):
+        if row.get('official'): return
         if row.get('wsOnly'): return
         job=self.pending.get(k)
         if job and (not job.done() or time.time()-self.http.get(k,(0,None))[0]<interval): return
@@ -231,7 +263,7 @@ class Engine:
                 now=time.time()
                 updated,rows=self.schedule
                 events={}
-                warnings=[self.catalog_note] if self.catalog_note else []
+                warnings=[note for note in (self.catalog_note,self.book_note) if note]
                 snapshot=feeds.copy()
                 for live in (False,True):
                     stamp,part=snapshot.get(live,(0,{}))

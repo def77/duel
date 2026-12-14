@@ -1,4 +1,5 @@
 """Public Predict.fun esports schedule and binary match winner books."""
+import predict_api
 import json
 import re
 import shutil
@@ -189,7 +190,32 @@ def _public_schedule():
         page.close()
 
 
+def official(client):
+    data = predict_api.schedule(list(client.categories()),time.time())
+    rows = parse(data,time.time())
+    for row in rows.values():
+        row['official'] = True
+    return rows
+
+
 def catalog():
+    if not predict_api.client.key:
+        return public_catalog()
+    try:
+        rows = official(predict_api.client)
+        if not rows:
+            raise predict_api.APIError('API — нет подходящих матчей')
+        return rows, f'Официальный API · рынков {len(rows)}'
+    except Exception as exc:
+        reason = str(exc) if isinstance(exc,predict_api.APIError) else 'API — ошибка расписания'
+        try:
+            rows,note = public_catalog()
+        except FeedError as failure:
+            raise FeedError(f'{reason}. {failure}') from failure
+        return rows, f'{reason}. Резервный режим. {note}'
+
+
+def public_catalog():
     try:
         data = _request(SCHEDULE,40)
     except FeedError as failure:
@@ -223,6 +249,9 @@ def convert(row, data):
             for inverse in (False,True)]
 
 def books(row):
+    if row.get('official'):
+        k = row['predict']
+        return convert(row,predict_api.client.books([k])[k])
     query = 'query GetOrderbook {market(id:"%s"){orderbook{marketId asks bids updateTimestampMs}}}' % row['predict']
     data = _request(query,16)
     return convert(row,data['market']['orderbook'])

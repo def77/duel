@@ -91,13 +91,13 @@ class PredictRecoveryTests(unittest.TestCase):
         data.setUp()
         with patch.object(predict,'_request',side_effect=[predict.FeedError('GraphQL'),data.data]), \
              patch.object(predict,'_public_schedule',return_value=data.data),patch.object(predict.time,'time',return_value=1):
-            rows,note=predict.catalog()
+            rows,note=predict.public_catalog()
             self.assertIn('WS',note)
             self.assertTrue(rows['23']['wsOnly'])
             engine=object.__new__(realtime.Engine)
             with patch.object(realtime.predict_checks,'submit') as submit:
                 engine.refresh('23',rows['23'],4)
                 submit.assert_not_called()
-            rows,note=predict.catalog()
+            rows,note=predict.public_catalog()
             self.assertFalse(note)
             self.assertNotIn('wsOnly',rows['23'])
