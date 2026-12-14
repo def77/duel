@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Журнал вилок · Edgeflow</title><link rel="stylesheet" href="/edge/journal.css"><script defer src="/edge/journal.js"></script></head>
+<body><header><div class="wrap flex">
+<a class="brand" href="/"><svg width="30" height="28" viewBox="0 0 34 32"><path fill="currentColor" d="M0 26L12 5H20L8 26ZM12 26L24 5H32L20 26Z"/></svg>Edgeflow</a>
+<a href="/" class="nav">Сканер</a><a href="/journal" class="nav active">Журнал</a>
+<div id="views" class="seg push"><button data-layout="night">Обзор</button><button data-layout="day">Таблица</button><button data-layout="month">Календарь</button></div>
+</div></header>
+<main class="wrap">
+<div class="flex head"><h1>Журнал вилок</h1><span class="unit">МСК</span><button id="share" class="push">↗　Поделиться</button><button id="new" class="primary">＋　Добавить</button></div>
+<div class="flex filters"><div class="flex dates"><input id="from" type="date" aria-label="С"><span>—</span><input id="to" type="date" aria-label="По"></div>
+<div class="seg" id="periods"><button data-days="1">Сегодня</button><button data-days="-1">Вчера</button><button data-days="7">7 дней</button><button data-days="30">30 дней</button></div>
+<select id="status" aria-label="Фильтр по статусу"><option value="">Все статусы</option><option value="open">Открытые</option><option value="closed">Закрытые</option><option value="void">Возврат</option></select>
+<select id="place" aria-label="Площадка"></select>
+<div class="seg push"><button id="usd">USDT</button><button id="rub">RUB</button></div><button hidden id="fx"></button></div>
+<p id="error" role="alert"></p>
+<div id="report"></div>
+<div class="flex listhead"><h2>Записи <span id="size"></span></h2>
+<input class="push" id="search" type="search" placeholder="Поиск матча" aria-label="Поиск матча">
+<select id="group" aria-label="Группировка"><option value="10">По дням</option><option value="7">По месяцам</option><option value="0">Без группировки</option></select></div>
+<div id="list"></div>
+<p class="hint">Время и даты по Москве. Прибыль, оборот и ROI учитывают только рассчитанные вилки. Открытые ставки и возвраты исключены.</p>
+</main>
+<dialog id="editor"><form id="form">
+<div class="flex"><h2 id="formtitle"></h2><button class="push" type="button" id="close" aria-label="Закрыть">✕</button></div>
+<div class="pair"><label>Матч<input name="match" required maxlength="240" placeholder="Spirit · Vitality"></label><label>Дата и время · МСК<input name="when" required type="datetime-local"></label>
+<label>Рынок<input name="market" maxlength="64" required list="markets"></label>
+<label>Тип<select name="mode"><option value="pre">Прематч</option><option value="live">Лайв</option></select></label></div>
+<datalist id="markets"><option>Победитель серии</option><option>Победитель карты</option><option>Фора</option><option>Тотал</option></datalist>
+<datalist id="places"><option>Polymarket</option><option>Predict.fun</option><option>Duel</option><option>BetBoom</option></datalist>
+<div id="legs"></div>
+<p class="hint">Укажи фактическую сумму с комиссией и эффективный коэффициент. Проверь исполнение обеих ставок перед сохранением.</p>
+<label>Результат<select name="status"></select></label>
+<div class="pair" id="payments" hidden></div>
+<label>Заметка<input name="memo" maxlength="240" placeholder="Необязательно"></label>
+<div class="flex summary"><span id="total"></span><strong id="net"></strong></div>
+<p role="alert" id="issue"></p>
+<div class="flex"><button type="button" id="delete">Удалить</button><button class="primary push" id="submit">Сохранить</button></div>
+</form></dialog>
+</body></html>

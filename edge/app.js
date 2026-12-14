@@ -114,7 +114,9 @@ function resizeOrder(r,amount,price=null,cumulative=false){
  }
  return {...r,x,manual:amount,notice,price,cumulative}
 }
+let journalQuote
 function openCalculation(r){
+ journalQuote=r
  dialogKey=r.key;dialogRow=r;customAmount=false;bookPrice=null;through=false
  const box=$('detail')
  box.classList.remove('amountInvalid')
@@ -166,6 +168,7 @@ function updateDetail(r){
   fragment.innerHTML=detail(shown,true,true)
   for(const cls of ['.summary','.params'])box.querySelector(cls).replaceWith(fragment.content.querySelector(cls))
  }
+ journalQuote=message?null:shown
  const list=box.querySelector('.depthList')
  if(list)list.scrollTop=depthScroll
  if(focused?.price)box.querySelector('[data-price="'+focused.price+'"]')?.focus({preventScroll:true})
@@ -209,7 +212,7 @@ function detail(r,expanded=false,bodyOnly=false){
  freshness(r)+matchLinks(r)+chart(r)+'<hr>'+leg(venueName(r.venue),r.pm,cent(x.avg),x.pm+x.fee)+leg('Duel',r.du,'×'+fmt(r.odds),x.duel)+
  '<div class="bar" style="--part:'+100*(x.pm+x.fee)/x.total+'%"></div>'+(r.x.feeRate==null?stat('Всего',cash(x.total)):'<button type="button" class="editTotal flex between" data-edit-total title="Изменить сумму вилки"><span>Всего</span><b>'+cash(x.total)+' <span>✎</span></b></button>')+stat('Объём покупки',fmt(x.shares)+' долей')+stat('Комиссия в сумме покупки',cash(x.fee))+
  (maker?stat('Уже заявлено по цене',fmt(x.queued)+' долей'):stat('Проскальзывание',cent(x.slippage)))+
- '<p class="hint">'+warning+'</p></div>'+
+ '<p class="hint">'+warning+'</p>'+($('journalLink')?'<button class="journalSave" data-journal>＋ В журнал</button>':'')+'</div>'+
  (expanded?'<div class="params"><hr><h2>Параметры заявки</h2>'+stat('Площадка Duel · лимит',r.limit?cash(+r.limit):'Неизвестен')+
  (maker?stat('Лучшая покупка / продажа',cent(x.bid)+' / '+cent(x.bestAsk))+stat('Тейкер на том же снимке',x.takerRoi==null?'Нет объёма':pct(x.takerRoi)+' на '+cash(x.takerTotal)):stat('Лучшая / последняя цена',cent(x.bestAsk)+' / '+cent(x.worstAsk))+(r.manual?stat('Запрошено',cash(r.manual))+stat('Использовано',cash(x.total)):stat('Объём при пороге '+x.threshold+'%',cash(x.capacity))+stat('При расходе '+cash(x.fullTotal),pct(x.fullRoi))))+
  '<hr>'+depthPanel(r)+
@@ -326,6 +329,18 @@ document.addEventListener('click',e=>{
  const el=e.target.closest('button')
  if(!el)return
  const d=el.dataset
+ if(d.journal!=null){
+  const r=$('detail').open?journalQuote:visible.find(v=>v.key===selected)
+  if(!r)return
+  const x=r.x
+  const draft={match:rowName(r),market:'Победитель серии',mode:r.live?'live':'pre',
+   a:venueName(r.venue),b:'Duel',sa:Math.round((x.pm+x.fee)*100),sb:Math.round(x.duel*100),
+   oa:Math.round(x.shares/(x.pm+x.fee)*1e6),ob:Math.round(r.odds*1e6),
+   memo:role(r)+' · '+r.pm+' / '+r.du+' · комиссия '+cash(x.fee)+' включена'}
+  sessionStorage.setItem('edge-draft',JSON.stringify(draft))
+  location.href='/journal?new'
+  return
+ }
  if(d.editTotal!=null){
   if(!$('detail').open){
    const r=visible.find(v=>v.key===selected)

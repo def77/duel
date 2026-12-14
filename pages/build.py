@@ -13,6 +13,7 @@ for f in ('worker.js','bridge.js'):
 (site/'.nojekyll').touch()
 link='https://codespaces.new/def77/duel?ref=main'
 html=Path('index.html').read_text().replace('"/edge/','"edge/').replace('<script defer','<script defer src="bridge.js"></script><script defer')
+html=re.sub(r'<button id="journalLink".*?</button>','',html)
 html=html.replace('<option value="both">Обе площадки</option>','')
 html=html.replace('<option value="predict">Predict.fun</option>','')
 html=re.sub(r'<a class="circle" href="edge/classic.html".*?</a>','',html)

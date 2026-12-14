@@ -205,7 +205,32 @@ def selfcheck():
     return result
 
 class Handler(BaseHTTPRequestHandler):
+    def journal(self, write=False):
+        import journal
+        status=200
+        try:
+            change=None
+            if write:
+                if self.headers.get('Content-Type')!='application/json' or self.headers.get('X-Scan')!='1':
+                    return self.send_error(403)
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<=8192: return self.send_error(400)
+                change=json.loads(self.rfile.read(size))
+                if not isinstance(change,dict): raise ValueError
+            result=journal.ledger(change)
+            if 'error' in result: status=409
+        except (ValueError,TypeError):
+            status,result=400,dict(error='Проверьте дату, площадки, суммы и коэффициенты.')
+        except (OSError,journal.sqlite3.Error):
+            status,result=503,dict(error='Хранилище журнала недоступно.')
+        self.send_response(status)
+        self.send_header('Content-Type','application/json')
+        self.send_header('Cache-Control','no-store')
+        self.end_headers()
+        self.wfile.write(json.dumps(result,ensure_ascii=False).encode())
+
     def do_POST(self):
+        if self.path=='/api/journal': return self.journal(True)
         import duel, diagnostics, direct
         records={}
         q={}
@@ -254,10 +279,14 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(path.query)
         status, mime = 200, 'application/json'
         try:
-            if path.path=='/':
+            if path.path=='/api/journal': return self.journal()
+            if path.path in ('/journal','/journal/'):
+                data=(ROOT/'edge/journal.html').read_bytes()
+                mime='text/html; charset=utf-8'
+            elif path.path=='/':
                 data = (ROOT/'index.html').read_bytes()
                 mime='text/html; charset=utf-8'
-            elif path.path in ('/edge/app.js','/edge/style.css','/edge/inter.ttf','/edge/classic.html','/edge/OFL.txt','/edge/LUCIDE.txt'):
+            elif path.path in ('/edge/journal.js','/edge/journal.css','/edge/app.js','/edge/style.css','/edge/inter.ttf','/edge/classic.html','/edge/OFL.txt','/edge/LUCIDE.txt'):
                 asset=ROOT/path.path[1:]
                 data=asset.read_bytes()
                 mime={'.js':'text/javascript','.css':'text/css','.ttf':'font/ttf','.html':'text/html; charset=utf-8','.txt':'text/plain'}[asset.suffix]
