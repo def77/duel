@@ -19,7 +19,7 @@ if [[ ! -f $base/.edgeflow-managed ]]; then
 fi
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq git python3-venv curl ca-certificates openssl
+apt-get install -y -qq git python3-venv curl ca-certificates openssl libatomic1
 id edgeflow >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/edgeflow --shell /usr/sbin/nologin edgeflow
 cd "$base"
 if [[ ! -d app/.git ]]; then git clone -q https://github.com/def77/duel.git app; fi
