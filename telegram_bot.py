@@ -487,7 +487,7 @@ def sim_text(r):
     def money(amount):
         return f"${amount/100:,.2f}" if amount is not None else '—'
     stamp=time.strftime('%d.%m %H:%M:%S',time.gmtime(r['at']+10800))
-    lines=[f"{stamp} МСК · {r['label']}",r['title'][:140]]
+    lines=[f"{stamp} МСК · {r['sequence']} · {r['label']}",r['title'][:140]]
     exchange=money(r['exchange']) if r['exchange'] is not None else 'нет покупки'
     if r['avg'] is not None:
         exchange+=f" · {100*r['avg']:.2f} ¢"
@@ -631,7 +631,7 @@ class Hub:
         for r in reversed(data['rows']):
             if r['status'] not in ('both','exposed') or r['checked']<=state['simAfter']:
                 continue
-            key=json.dumps([r['at'],r['title'],r['venue'],r['a']])
+            key=json.dumps([r['order'],r['at'],r['title'],r['venue'],r['a']])
             if key in sent:
                 continue
             self.owner.send('Симулятор · виртуальная сделка\n'+sim_text(r))

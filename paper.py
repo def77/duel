@@ -112,7 +112,109 @@ def initial(m,i,x,now):
     return result
 
 
+def reverse(t,m,now,ending):
+    """Same two timed phases as advance(), but the first debit belongs to Duel."""
+    first=t['status']=='book'
+    start=t['at'] if first else t['accepted']
+    if ending or now-start>WINDOW:
+        t.update(status='timeout' if first else 'exposed',reason='end' if ending else 'timeout',checked=now)
+        return
+    if now-start<DELAY or not m or m['slug']!=t['slug'] or m['teams']!=t['teams'] or m['live']!=t['live'] or m.get('duelPath')!=t['path']:
+        return
+    i=t['side']
+    x=(m.get('values') or [None,None])[i]
+    if first:
+        if not fresh(m,now) or m['stamp']<=t['stamp'] or m['stamp']<t['at']:
+            return
+        odds=m['odds'][1-i]
+        if odds<t['odds']:
+            t.update(status='price',reason='odds',checked=now,nextOdds=odds)
+            return
+        # Do not place the first leg if the latest visible book already fails.
+        if not x or not -3<=now-x['bookTime']<20 or x['bookTime']<t['book']:
+            return
+        q=fill(m,i,x,t['size'],t['limit'])
+        if not q:
+            t.update(status='depth',checked=now)
+        elif not eligible(q,odds) or q['exchange']+q['hedge']>t['exchange']+t['hedge']:
+            t.update(status='price',checked=now)
+        else:
+            t.update(status='duel',accepted=now,finalStamp=m['stamp'],finalOdds=odds,
+                     firstBook=x['bookTime'],hedge=q['hedge'],exchange=t['planA']+t['planB']-q['hedge'])
+        return
+    # After Duel has accepted, changing Duel odds cannot change the contracted payout.
+    if not x or not -3<=now-x['bookTime']<20 or x['bookTime']<t['firstBook']:
+        return
+    if (x['bookTime']<=t['firstBook'] or x['bookTime']<start) and x.get('verifiedUntil',0)-10<start:
+        return
+    t.update(checked=now,nextBook=x['bookTime'])
+    fixed=dict(m,odds=[t['finalOdds']]*2)
+    q=fill(fixed,i,x,t['size'],t['limit'])
+    if not q:
+        t.update(status='exposed',reason='depth')
+        return
+    q['hedge']=t['hedge']
+    total=q['exchange']+q['hedge']
+    if total>t['exchange']+t['hedge'] or not eligible(q,t['finalOdds']):
+        t.update(status='exposed',reason='price')
+        return
+    profit=min(payout(q['shares']),math.floor(t['hedge']*t['finalOdds']+1e-8))-total
+    t.update(q,status='both',bought=now,profit=profit,release=max(now,t['start'])+4*3600)
+
+
+def exposure(t):
+    return t['hedge'] if t.get('order')=='duel' else t['exchange']
+
+
+def metrics(rows,now):
+    rows=list(rows)
+    pairs=[t for t in rows if t['status']=='both']
+    exposed=[t for t in rows if t['status']=='exposed']
+    pending=sum(t['status'] in ('book','duel') for t in rows)
+    slips=[100*(t['avg']-t['signalAvg']) for t in pairs if 'signalAvg' in t]
+    closed=len(rows)-pending
+    return dict(count=len(rows),pending=pending,pairs=len(pairs),exposed=len(exposed),
+                funds=sum(t['status']=='funds' for t in rows),
+                rate=100*len(pairs)/closed if closed else None,
+                slip=sum(slips)/len(slips) if slips else None,
+                profit=sum(t['profit'] for t in pairs),risk=sum(map(exposure,exposed)),
+                free=available(rows,now))
+
+
+def compare_report(run):
+    meta=run.info
+    now=meta['last']
+    state='завершён' if now>=meta['end'] else 'идёт'
+    lines=[f'Парный тест · {state} · МСК',f"{clock(meta['start'])} → {clock(meta['end'])}",
+           f'Срез {clock(now)} · два банка по $5 000',
+           f'Тейкер ≥ {ROI}% · до ${BUDGET} на пару · задержки от {DELAY} с']
+    for order,label in [('exchange','Биржа → Duel'),('duel','Duel → Биржа')]:
+        v=metrics((t for t in run.trades.values() if t['order']==order),now)
+        slip='—' if v['slip'] is None else f"{v['slip']:+.3f} ¢"
+        rate='—' if v['rate'] is None else f"{v['rate']:.1f}%"
+        lines.extend(['',label,f"Сигналов {v['count']} · в проверке {v['pending']} · нет средств {v['funds']}",
+                      f"Пар {v['pairs']} · {rate} завершённых попыток",
+                      f"Расчёт пар ${v['profit']/100:+,.2f} · свободно ${v['free']/100:,.2f}",
+                      f"Без покрытия {v['exposed']} · риск ${v['risk']/100:,.2f}",
+                      f"Если все непокрытые проиграют · ${(v['profit']-v['risk'])/100:+,.2f}",
+                      f"Среднее изменение цены покупки · {slip}"])
+    outcomes={}
+    for key,t in run.trades.items():
+        outcomes.setdefault(key.split(':',1)[1],{})[t['order']]=t['status']
+    finished=[r for r in outcomes.values() if len(r)==2 and not {'book','duel','funds'}.intersection(r.values())]
+    a=sum(r['exchange']=='both' and r['duel']!='both' for r in finished)
+    b=sum(r['duel']=='both' and r['exchange']!='both' for r in finished)
+    common=sum(r['duel']==r['exchange']=='both' for r in finished)
+    lines+=['',f'Завершены в обеих моделях при наличии денег · {len(finished)}',
+            f'Успех в обеих · {common} · только биржа первой · {a} · только Duel первым · {b}',
+            f"Обе ленты ~{100*meta['coverage']/max(1,now-meta['start']):.1f}% времени",
+            'Виртуальная модель. Приём Duel и персональные лимиты неизвестны.']
+    return '\n'.join(lines)
+
+
 def advance(t,m,now,ending=False):
+    if t.get('order')=='duel':
+        return reverse(t,m,now,ending)
     first=t['status']=='book'
     start=t['at'] if first else t['bought']
     if ending or now-start>WINDOW:
@@ -130,7 +232,7 @@ def advance(t,m,now,ending=False):
         if not x or now-x['bookTime']>20 or x['bookTime']<t['book']:
             return
         # A new book event or a subsequent independent HTTP check is required.
-        if x['bookTime']<=t['book'] and x.get('verifiedUntil',0)-10<t['at']:
+        if (x['bookTime']<=t['book'] or x['bookTime']<t['at']) and x.get('verifiedUntil',0)-10<t['at']:
             return
         t.update(checked=now,nextBook=x['bookTime'],nextOdds=odds)
         q=fill(m,i,x,t['size'],t['limit'])
@@ -160,12 +262,13 @@ def available(trades,now):
         elif t['status'] in ('book','duel','both'):
             cash-=t['exchange']+t['hedge']
         elif t['status']=='exposed':
-            cash-=t['exchange']
+            cash-=exposure(t)
     return cash
 
 
 class Run:
-    def __init__(self,path,now):
+    def __init__(self,path,now,paired=False):
+        self.paired=paired
         self.db=sqlite3.connect(path)
         with self.db:
             self.db.execute('CREATE TABLE IF NOT EXISTS run(id INTEGER PRIMARY KEY, body TEXT)')
@@ -198,25 +301,31 @@ class Run:
                 if t['status']!=status:
                     dirty.add(key)
         if not ending:
-            cash=available(self.trades.values(),now)
+            orders=('exchange','duel') if self.paired else ('exchange',)
+            cash={o:available((t for t in self.trades.values() if t.get('order','exchange')==o),now)
+                  for o in orders}
             candidates=[]
             for (venue,market),m in matches.items():
                 for i,x in enumerate(m.get('values') or []):
                     if confirmed(m,x,now):
                         candidates.append((x['roi'],m,i,x))
             for _,m,i,x in sorted(candidates,key=lambda c:-c[0]):
-                key=m.get('duelPath') or m['slug']
-                if key in self.trades:
-                    continue
-                t=initial(m,i,x,now)
-                if t['status']=='book':
-                    amount=t['exchange']+t['hedge']
-                    if cash<amount:
-                        t['status']='funds'
-                    else:
-                        cash-=amount
-                self.trades[key]=t
-                dirty.add(key)
+                event=m.get('duelPath') or m['slug']
+                for order in orders:
+                    key=order+':'+event if self.paired else event
+                    if key in self.trades:
+                        continue
+                    t=initial(m,i,x,now)
+                    if self.paired:
+                        t.update(order=order,signalAvg=x.get('avg',t.get('avg',x['worstAsk'])))
+                    if t['status']=='book':
+                        amount=t['exchange']+t['hedge']
+                        if cash[order]<amount:
+                            t['status']='funds'
+                        else:
+                            cash[order]-=amount
+                    self.trades[key]=t
+                    dirty.add(key)
         if dirty or ending or now-self.saved>=15:
             with self.db:
                 self.db.executemany('INSERT OR REPLACE INTO attempts VALUES(?,?)',
@@ -272,7 +381,7 @@ def report(run):
 
 def publish(run,root):
     temp=root/'report.tmp'
-    temp.write_text(report(run)+'\n')
+    temp.write_text((compare_report(run) if run.paired else report(run))+'\n')
     temp.chmod(0o644)
     temp.replace(root/'report.txt')
 
@@ -290,7 +399,8 @@ def summary():
 
 def main():
     os.umask(0o077)
-    run=Run(ROOT/'week.sqlite3',time.time())
+    run=Run(ROOT/'comparison.sqlite3',time.time(),paired=True)
+    old=Run(ROOT/'week.sqlite3',time.time()) if (ROOT/'week.sqlite3').exists() else None
     last=0
     while True:
         started=time.monotonic()
@@ -298,11 +408,16 @@ def main():
             data=scan() if time.time()<run.info['end'] else {}
         except (OSError,ValueError):
             data={}
-        done=run.tick(data,time.time())
+        now=time.time()
+        done=run.tick(data,now)
+        if old and old.info['last']<old.info['end']:
+            old.tick(data,now)
         if done or started-last>=10:
             publish(run,ROOT)
             last=started
         if done:
+            if old:
+                old.db.close()
             run.db.close()
             return
         time.sleep(max(.1,1-(time.monotonic()-started)))

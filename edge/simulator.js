@@ -35,6 +35,8 @@ function render(){
    if(r.planA!=null)details.push('План '+cash(r.planA)+' + '+cash(r.planB))
    if(r.bought)details.push('Покупка '+date(r.bought),r.shares.toFixed(2)+' долей','Комиссия $'+r.fee.toFixed(4))
    if(r.checked)details.push('Проверка '+date(r.checked))
+   if(r.accepted)details.push('Duel принят по модели '+date(r.accepted))
+   if(r.slip!=null)details.push('Изменение цены '+r.slip.toFixed(3)+' ¢')
    if(r.final!=null)details.push('Duel при проверке ×'+r.final)
    if(r.release)details.push('Условная разблокировка '+date(r.release))
    if(r.why)details.push(r.why)
@@ -54,9 +56,35 @@ $('tabs').onclick=e=>{
  for(const btn of $('tabs').children)btn.classList.toggle('on',btn.dataset.f===filter)
  render()
 }
+const legacy=new URLSearchParams(location.search).get('legacy')==='1'
+let order='exchange',latest
+if(legacy)$('export').href+='?legacy=1'
+function show(data){
+ const i=data.info
+ const models=i.models
+ if(models){
+   $('models').innerHTML=Object.entries(models).map(([k,v])=>{
+    const rate=v.rate==null?'—':v.rate.toFixed(1)+'%'
+    const slip=v.slip==null?'—':v.slip.toFixed(3)+' ¢'
+    return `<button data-order="${k}" class="${k===order?'on':''}"><b>${k==='duel'?'Duel → Биржа':'Биржа → Duel'}</b> · +${cash(v.profit)}
+    <small>Пар ${v.pairs} · ${rate} завершённых попыток · без покрытия ${v.exposed}</small>
+    <small>Риск ${cash(v.risk)} · изменение цены ${slip} · без средств ${v.funds}</small></button>`
+   }).join('')+(i.legacy?'<a href="/simulator?legacy=1">Предыдущий эксперимент ↗</a>':'')
+ }else if(legacy)$('models').innerHTML='<a href="/simulator">← К парному тесту</a>'
+ rows=data.rows.filter(r=>!models||r.order===order)
+ const pairs=rows.filter(r=>r.status==='both')
+ draw(i,pairs)
+ const metrics=[['Виртуальный банк',cash(i.bank)],['Свободно',cash(models?models[order].free:i.free)],['Прошли обе стороны',pairs.length+' из '+rows.length],['Оборот пар',cash(pairs.reduce((s,r)=>s+r.total,0))],['Под риском',cash(rows.reduce((s,r)=>s+r.risk,0))],['Неудачные попытки',rows.filter(r=>r.failed).length]]
+ $('totals').innerHTML=metrics.map(([k,v])=>`<div class="flex"><span>${k}</span><b class="push ${k==='Под риском'?'risk':''}">${v}</b></div>`).join('')
+ render()
+}
+$('models').onclick=e=>{
+ const b=e.target.closest('button')
+ if(b){order=b.dataset.order;show(latest)}
+}
 async function refresh(){
  try{
-  const res=await fetch('/api/simulator',{cache:'no-store',signal:AbortSignal.timeout(8000)})
+  const res=await fetch('/api/simulator'+(legacy?'?legacy=1':''),{cache:'no-store',signal:AbortSignal.timeout(8000)})
   if(!res.ok)throw Error()
   const data=await res.json(),i=data.info
   $('dash').hidden=$('export').hidden=!i
@@ -67,12 +95,8 @@ async function refresh(){
   const version=JSON.stringify(data)
   if(previous===version)return
   previous=version
-  rows=data.rows
-  const pairs=rows.filter(r=>r.status==='both')
-  draw(i,pairs)
-  const metrics=[['Виртуальный банк',cash(i.bank)],['Свободно',cash(i.free)],['Прошли обе стороны',pairs.length+' из '+rows.length],['Оборот пар',cash(pairs.reduce((s,r)=>s+r.total,0))],['Под риском',cash(rows.reduce((s,r)=>s+r.risk,0))],['Неудачные попытки',rows.filter(r=>r.failed).length]]
-  $('totals').innerHTML=metrics.map(([k,v])=>`<div class="flex"><span>${k}</span><b class="push ${k==='Под риском'?'risk':''}">${v}</b></div>`).join('')
-  render()
+  latest=data
+  show(data)
  }catch{$('period').textContent='Нет связи с симулятором. Повторяем запрос…';$('state').textContent='Нет связи'}
  finally{setTimeout(refresh,10000)}
 }

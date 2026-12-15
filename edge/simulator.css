@@ -42,3 +42,10 @@ header .brand{width:100%}header .nav{padding-bottom:7px}
 #state{font-size:10px}.intro p{line-height:1.6}
 }
 #state.warn{color:#ffbf78}
+#models{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:18px;align-items:center}
+#models button{height:auto;text-align:left;background:var(--card);border-radius:13px;flex:1 1 330px;padding:17px 20px;font-size:15px;line-height:1.6}
+#models button.on{border-color:var(--accent);box-shadow:inset 4px 0 var(--accent)}
+#models button.on b,#models a{color:var(--accent)}
+#models small{display:block;color:var(--muted);font-size:12px}
+#models a{width:100%;text-align:right}
+#models:empty{display:none}

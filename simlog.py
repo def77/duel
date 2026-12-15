@@ -23,8 +23,17 @@ def view(t,now):
     s=t['status']
     i=t['side']
     pair=s=='both'
-    bought=s in ('both','exposed','duel')
+    reverse=t.get('order')=='duel'
+    pending=s in ('duel','exposed')
+    bought=pair or (pending and not reverse)
+    label=LABELS[s]
+    if reverse:
+        label={'book':'Проверка Duel','duel':'Ожидание биржи','exposed':'Только Duel'}.get(s,label)
     why=WHY.get(s,'')
+    if reverse and s=='timeout':
+        why='Нет свежей линии или стакана'
+    if reverse and s=='exposed':
+        why=WHY.get(t.get('reason'),'Стакан не обновился после ставки Duel')
     if t.get('reason')=='odds':
         why='Коэффициент Duel снизился'
     if t.get('reason')=='end':
@@ -32,31 +41,40 @@ def view(t,now):
     live=s in ('book','duel','exposed') or (pair and t['release']>now)
     failed=s not in ('book','duel','both')
     a=t['exchange'] if bought else None
-    b=t['hedge'] if pair else None
+    b=t['hedge'] if pair or (pending and reverse) else None
     return dict(at=t['at'],start=t['start'],title=t['title'],mode='Лайв' if t['live'] else 'Прематч',
-                status=s,label=LABELS[s],why=why,active=live,failed=failed,
+                order=t.get('order','legacy'),sequence='Duel → Биржа' if reverse else 'Биржа → Duel',
+                slip=100*(t['avg']-t['signalAvg']) if bought and 'signalAvg' in t else None,
+                accepted=t.get('accepted'),status=s,label=label,why=why,active=live,failed=failed,
                 venue='Predict.fun' if t['venue']=='predict' else 'Polymarket',
                 a=t['teams'][i],b=t['teams'][1-i],exchange=a,duel=b,
                 avg=t['avg'] if bought else None,fee=t['fee'] if bought else None,
                 shares=t['shares'] if bought else None,odds=t['odds'],final=t.get('finalOdds'),
-                total=a+(b or 0) if bought else None,profit=t.get('profit'),
-                risk=a if s in ('duel','exposed') else 0,roi=t['roi'],budget=t.get('budget',100),
+                total=(a or 0)+(b or 0) if bought or b else None,profit=t.get('profit'),
+                risk=paper.exposure(t) if pending else 0,roi=t['roi'],budget=t.get('budget',100),
                 bought=t.get('bought'),checked=t.get('checked'),release=t.get('release'),
                 planA=t.get('planA',None if bought else t.get('exchange')),
                 planB=t.get('planB',None if bought else t.get('hedge')))
 
 
-def snapshot():
-    path=paper.ROOT/'week.sqlite3'
+def snapshot(legacy=False):
+    old=paper.ROOT/'week.sqlite3'
+    pair=paper.ROOT/'comparison.sqlite3'
+    path=old if legacy or not pair.exists() else pair
     if not path.is_file():
         return dict(rows=[],info=None)
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=2)) as db:
         db.execute('BEGIN')
         info=json.loads(db.execute('SELECT body FROM run WHERE id=1').fetchone()[0])
         trades=[json.loads(r[0]) for r in db.execute('SELECT body FROM attempts')]
-    now=min(time.time(),info['end'])
+    now=info['last']
     info.update(bank=paper.BANK,free=paper.available(trades,now),
                 done=info['last']>=info['end'],stale=time.time()-info['last']>60 and info['last']<info['end'])
+    if path==pair:
+        info.pop('free')
+        info['legacy']=old.exists()
+        info['models']={order:paper.metrics((t for t in trades if t['order']==order),now)
+                        for order in ('exchange','duel')}
     return dict(info=info,rows=[view(t,now) for t in sorted(trades,key=lambda t:-t['at'])])
 
 
@@ -65,9 +83,9 @@ def excel_row(r):
         return r[k]/86400+25569+3/24 if r[k] is not None else None
     def cash(k):
         return r[k]/100 if r[k] is not None else None
-    return [dt('at'),r['title'],r['mode'],r['label'],r['why'],r['venue'],r['a'],
+    return [dt('at'),r['title'],r['mode'],r['sequence']+' · '+r['label'],r['why'],r['venue'],r['a'],
             r['avg']*100 if r['avg'] is not None else None,cash('exchange'),r['fee'],r['b'],
-            r['odds'],r['final'] if r['status']=='both' else None,cash('duel'),cash('total'),
+            r['odds'],r['final'] if r['duel'] is not None else None,cash('duel'),cash('total'),
             cash('profit'),cash('risk'),r['roi']/100,dt('bought'),dt('checked'),dt('release'),
             r['budget'],cash('planA'),cash('planB'),dt('start'),r['shares']]
 
