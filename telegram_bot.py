@@ -434,7 +434,7 @@ class Bot:
         cmd,_,arg=text.partition(' ')
         field=self.s.pop('input',None)
         if cmd=='/start':
-            self.send(HELP+'\n/access — мой доступ'+('' if self.guest else '\n/admin — управление доступом'))
+            self.send(HELP+'\n/access — мой доступ'+('' if self.guest else '\n/admin — управление доступом\n/sim — отчёт симулятора'))
             return self.settings()
         if cmd in ('/settings','/cancel') or text=='⚙ Настройки':
             return self.settings()
@@ -556,6 +556,11 @@ class Hub:
         text=msg.get('text','').strip() if not cb else ''
         cmd,_,arg=text.partition(' ')
         action=cb.get('data','') if cb else ''
+        if cmd=='/sim':
+            if admin:
+                import paper
+                self.owner.send(paper.summary())
+            return
         if action.startswith('admin:') or cmd in ('/invite','/admin'):
             if cb:
                 telegram(self.owner.token,'answerCallbackQuery',callback_query_id=cb['id'])

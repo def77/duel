@@ -1,0 +1,23 @@
+[Unit]
+Description=Edgeflow seven-day paper simulation
+After=edgeflow.service
+Wants=edgeflow.service
+
+[Service]
+User=edgeflow
+WorkingDirectory=/opt/edgeflow/app
+StateDirectory=edgeflow-paper
+StateDirectoryMode=0755
+ExecStart=/usr/bin/python3 -I -u /opt/edgeflow/app/paper.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target
