@@ -94,3 +94,10 @@ class PaperTest(unittest.TestCase):
             for uid in (3,1):
                 hub.dispatch({'message':{'chat':dict(type='private',id=uid),'from':dict(id=uid),'text':'/sim'}})
             send.assert_called_once()
+
+    def test_thousand_dollar_cap_including_both_legs(self):
+        self.assertEqual(paper.BANK,500000)
+        self.assertEqual(paper.BUDGET,1000)
+        self.assertTrue(paper.eligible(dict(exchange=45000,hedge=55000,shares=1100),2))
+        self.assertFalse(paper.eligible(dict(exchange=45001,hedge=55000,shares=1100),2))
+        self.assertIn('до $1000',paper.report(self.run1))

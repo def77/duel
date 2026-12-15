@@ -10,7 +10,7 @@ from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler, Requ
 
 WEEK=7*86400
 BANK=500000  # All cash amounts are integer cents.
-BUDGET=100
+BUDGET=1000
 ROI=.5
 DELAY=2
 WINDOW=12
@@ -101,7 +101,7 @@ def initial(m,i,x,now):
         if not q or q['exchange']+q['hedge']<=BUDGET*100:
             break
         size=round(size-.01,2)
-    result=dict(at=now,title=m['title'],teams=m['teams'],venue=m['venue'],market=str(m['id']),
+    result=dict(at=now,budget=BUDGET,title=m['title'],teams=m['teams'],venue=m['venue'],market=str(m['id']),
                 slug=m['slug'],live=m['live'],start=m['start'],side=i,odds=odds,
                 size=size,limit=x['worstAsk'],roi=x['roi'],stamp=m['stamp'],book=x['bookTime'],
                 path=m.get('duelPath'),status='book')
