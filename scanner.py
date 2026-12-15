@@ -280,13 +280,24 @@ class Handler(BaseHTTPRequestHandler):
         status, mime = 200, 'application/json'
         try:
             if path.path=='/api/journal': return self.journal()
-            if path.path in ('/journal','/journal/'):
+            if path.path in ('/api/simulator','/api/simulator.xlsx'):
+                import simlog
+                snapshot=simlog.snapshot()
+                if path.path.endswith('.xlsx'):
+                    data=simlog.export(snapshot['rows'])
+                    mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                else:
+                    data=json.dumps(snapshot,ensure_ascii=False).encode()
+            elif path.path in ('/simulator','/simulator/'):
+                data=(ROOT/'edge/simulator.html').read_bytes()
+                mime='text/html; charset=utf-8'
+            elif path.path in ('/journal','/journal/'):
                 data=(ROOT/'edge/journal.html').read_bytes()
                 mime='text/html; charset=utf-8'
             elif path.path=='/':
                 data = (ROOT/'index.html').read_bytes()
                 mime='text/html; charset=utf-8'
-            elif path.path in ('/edge/journal.js','/edge/journal.css','/edge/app.js','/edge/style.css','/edge/inter.ttf','/edge/classic.html','/edge/OFL.txt','/edge/LUCIDE.txt'):
+            elif path.path in ('/edge/simulator.js','/edge/simulator.css','/edge/journal.js','/edge/journal.css','/edge/app.js','/edge/style.css','/edge/inter.ttf','/edge/classic.html','/edge/OFL.txt','/edge/LUCIDE.txt'):
                 asset=ROOT/path.path[1:]
                 data=asset.read_bytes()
                 mime={'.js':'text/javascript','.css':'text/css','.ttf':'font/ttf','.html':'text/html; charset=utf-8','.txt':'text/plain'}[asset.suffix]

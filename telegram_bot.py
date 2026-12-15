@@ -483,6 +483,43 @@ def plan_buttons(prefix):
             [button(PLANS['forever'],prefix+'forever')]]
 
 
+def sim_text(r):
+    def money(amount):
+        return f"${amount/100:,.2f}" if amount is not None else '—'
+    stamp=time.strftime('%d.%m %H:%M:%S',time.gmtime(r['at']+10800))
+    lines=[f"{stamp} МСК · {r['label']}",r['title'][:140]]
+    exchange=money(r['exchange']) if r['exchange'] is not None else 'нет покупки'
+    if r['avg'] is not None:
+        exchange+=f" · {100*r['avg']:.2f} ¢"
+    duel=(f"{money(r['duel'])} · ×{r['final']:g}" if r['duel'] is not None
+          else f"нет ставки · сигнал ×{r['odds']:g}")
+    lines.extend([f"{r['venue']} · {r['a'][:65]} · {exchange}",f"Duel · {r['b'][:65]} · {duel}"])
+    if r['profit'] is not None:
+        lines.append(f"Всего {money(r['total'])} · расчёт +{money(r['profit'])}")
+    if r['risk']:
+        lines.append('Под риском '+money(r['risk']))
+    if r['why']:
+        lines.append(r['why'])
+    return '\n'.join(lines)
+
+
+def send_export(bot):
+    with http.open('http://127.0.0.1:3000/api/simulator.xlsx',timeout=20) as res:
+        payload=res.read()
+    if not payload.startswith(b'PK'):
+        raise ValueError('Excel')
+    boundary=secrets.token_hex(18)
+    body=(f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{bot.uid}\r\n'
+          f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="Edgeflow-sim.xlsx"\r\n'
+          'Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n').encode()
+    req=Request('https://api.telegram.org/bot'+bot.token+'/sendDocument',
+                body+payload+f'\r\n--{boundary}--\r\n'.encode(),
+                {'Content-Type':'multipart/form-data; boundary='+boundary})
+    with http.open(req,timeout=25) as res:
+        if not json.load(res).get('ok'):
+            raise ValueError('Telegram')
+
+
 class Hub:
     def __init__(self,config,root):
         self.config=config
@@ -491,6 +528,7 @@ class Hub:
         self.root.mkdir(mode=0o700,exist_ok=True)
         self.access=Access(self.root/'access.json')
         self.members={}
+        self.next_sim=0
         self.cache={}
 
     def member(self,uid):
@@ -545,6 +583,63 @@ class Hub:
         self.owner.send(f'Доступ · активно {count} из {len(users)}\nВыбери пользователя для продления или отключения.',
                         dict(inline_keyboard=keys))
 
+    def simulation(self,cmd,page=0,arg=''):
+        if cmd=='/simalerts':
+            if arg in ('on','off'):
+                self.owner.s['simAlerts']=arg=='on'
+                self.owner.s['simAfter']=time.time()
+                self.owner.persist()
+            state='включены' if self.owner.s.get('simAlerts',True) else 'выключены'
+            return self.owner.send(f'Уведомления симулятора {state}.\n/simalerts on · /simalerts off')
+        if cmd=='/sim':
+            import paper
+            keys=[[dict(text=label,callback_data='simulation:'+command+':0') for label,command in group]
+                  for group in [[('История','history'),('Открытые','live')],[('Неудачные','failed'),('Excel ↓','export')]]]
+            return self.owner.send(paper.summary()+'\n/simalerts — уведомления',dict(inline_keyboard=keys))
+        data=local('api/simulator')
+        if not data['info']:
+            return self.owner.send('Симулятор ещё не запускался.')
+        if cmd=='/simexport':
+            return send_export(self.owner)
+        labels={'/simhistory':'История','/simlive':'Открытые позиции','/simfailed':'Неудачные попытки'}
+        rows=[r for r in data['rows'] if cmd=='/simhistory' or r['active' if cmd=='/simlive' else 'failed']]
+        total=max(1,(len(rows)+3)//4)
+        page=min(max(0,page),total-1)
+        text=f"Симулятор · {labels[cmd]} · {len(rows)} · {page+1}/{total}"
+        if data['info']['stale']:
+            text+='\n⚠ Нет свежих данных'
+        for r in rows[page*4:page*4+4]:
+            text+='\n\n'+sim_text(r)
+        buttons=[dict(text=label,callback_data=f'simulation:{cmd[4:]}:{p}')
+                 for p,label in ((page-1,'← Назад'),(page+1,'Дальше →')) if 0<=p<total]
+        self.owner.send(text,dict(inline_keyboard=[buttons]) if buttons else MENU)
+
+    def sim_alerts(self):
+        state=self.owner.s
+        now=time.time()
+        if 'simAfter' not in state:
+            state['simAfter']=now
+            self.owner.persist()
+        if not state.get('simAlerts',True) or now<self.next_sim:
+            return
+        self.next_sim=now+5
+        data=local('api/simulator')
+        if not data.get('info'):
+            self.next_sim=now+60
+            return
+        sent=state.setdefault('simSent',{})
+        for r in reversed(data['rows']):
+            if r['status'] not in ('both','exposed') or r['checked']<=state['simAfter']:
+                continue
+            key=json.dumps([r['at'],r['title'],r['venue'],r['a']])
+            if key in sent:
+                continue
+            self.owner.send('Симулятор · виртуальная сделка\n'+sim_text(r))
+            sent[key]=now
+            self.owner.persist()
+            self.next_sim=now+1
+            break
+
     def dispatch(self,update):
         cb=update.get('callback_query')
         msg=cb.get('message',{}) if cb else update.get('message',{})
@@ -556,11 +651,17 @@ class Hub:
         text=msg.get('text','').strip() if not cb else ''
         cmd,_,arg=text.partition(' ')
         action=cb.get('data','') if cb else ''
-        if cmd=='/sim':
-            if admin:
-                import paper
-                self.owner.send(paper.summary())
-            return
+        if cmd in ('/sim','/simhistory','/simlive','/simfailed','/simexport','/simalerts') or action.startswith('simulation:'):
+            if not admin:
+                return
+            try:
+                if cb:
+                    telegram(self.owner.token,'answerCallbackQuery',callback_query_id=cb['id'])
+                    _,name,page=action.split(':')
+                    return self.simulation('/sim'+name,int(page))
+                return self.simulation(cmd,arg=arg)
+            except Exception:
+                return self.owner.send('Отчёт недоступен. Проверь службы edgeflow и edgeflow-paper.')
         if action.startswith('admin:') or cmd in ('/invite','/admin'):
             if cb:
                 telegram(self.owner.token,'answerCallbackQuery',callback_query_id=cb['id'])
@@ -633,6 +734,11 @@ class Hub:
                     self.owner.s['offset']=update['update_id']+1
                     self.owner.persist()
                 self.notify()
+                try:
+                    self.sim_alerts()
+                except Exception as exc:
+                    self.next_sim=time.time()+30
+                    print("Ошибка отчёта",type(exc).__name__,flush=True)
             except Exception as exc:
                 print('Ошибка подключения',type(exc).__name__,flush=True)
                 time.sleep(3)

@@ -90,3 +90,4 @@ button.editTotal{justify-content:space-between}
 #feedStatus b{margin-right:5px}
 .journalSave{margin-top:14px;width:100%;justify-content:center;color:var(--a);border-color:#286457;background:#14332e}
 @media(max-width:480px){nav button{font-size:12px;padding:0 3px}nav button svg{display:none}nav.flex{gap:3px}}
+@media(max-width:480px){nav.flex{overflow-x:auto;justify-content:flex-start;gap:8px}nav button{flex-shrink:0}}

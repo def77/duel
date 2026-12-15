@@ -1,0 +1,44 @@
+main{padding-bottom:50px}
+.intro{margin:32px 0 22px;flex-wrap:wrap}
+.intro p,.notice,.axis,.line small,.totals span,#count{color:var(--muted)}
+.intro p,.line small{margin-top:7px;display:block}
+#export{padding:12px 17px;border-radius:9px}
+.overview{display:grid;grid-template-columns:1.75fr 1fr;gap:16px}
+.overview .card{padding:24px;min-width:0}
+#profit{font-size:36px;letter-spacing:-1.5px;display:block;margin:10px 0}
+#state,.ok,#profit{color:var(--accent)}
+.bad,.risk{color:var(--red)}
+#chart,#chart svg{width:100%;height:130px}
+#chart{display:grid;align-items:center;color:var(--muted)}
+.axis{font-size:12px;margin-top:8px}
+.totals{display:grid;align-content:space-between;gap:12px}
+.totals b{font-size:16px}
+.notice{line-height:1.6;margin:17px 0 22px;font-size:12px}
+.controls{flex-wrap:wrap;padding:18px}
+.log{overflow:hidden}
+.line{display:grid;grid-template-columns:1fr 2.45fr 1.65fr 1.5fr 1.45fr 1fr;align-items:center;gap:15px;padding:17px 20px;line-height:1.45;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.line>:last-child{text-align:right}
+.line small{font-size:12px;margin-top:4px}
+.hdr{color:var(--muted);background:#151e29;font-size:12px;padding-block:11px}
+summary{cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:hover,details[open]{background:#182431}
+.more{padding:4px 20px 20px;color:#b9c9de;line-height:1.8}
+#list>p{padding:32px;color:var(--muted);text-align:center}
+@media(max-width:980px){
+.overview{grid-template-columns:1fr}.controls input{margin-left:0}
+.line{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.line>:first-child{order:0;text-align:right}.line>:nth-child(2){order:-1}
+.hdr{display:none}.line>:nth-child(4):before{content:"Duel · ";color:var(--muted)}
+}
+@media(max-width:640px){
+header .wrap{gap:14px;height:auto;flex-wrap:wrap;padding:14px 0}
+header .brand{width:100%}header .nav{padding-bottom:7px}
+.intro{margin:20px 0}.intro h1{font-size:26px}#export{margin:0}
+.overview .card,.line,.controls{padding:14px}
+#profit{font-size:30px}.controls{gap:8px}
+.controls .seg{flex-wrap:wrap}.controls .seg button{padding:0 6px;font-size:11px}
+.controls input{flex:1;width:130px}.controls select{max-width:45%}
+#state{font-size:10px}.intro p{line-height:1.6}
+}
+#state.warn{color:#ffbf78}

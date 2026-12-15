@@ -108,7 +108,7 @@ def initial(m,i,x,now):
     if not q or not eligible(q,odds):
         result['status']='rounding'
     else:
-        result.update(q)
+        result.update(q,planA=q["exchange"],planB=q["hedge"])
     return result
 
 

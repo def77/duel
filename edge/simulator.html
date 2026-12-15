@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Симулятор · Edgeflow</title><link rel="stylesheet" href="/edge/journal.css?v=2"><link rel="stylesheet" href="/edge/simulator.css">
+<script defer src="/edge/simulator.js"></script></head><body>
+<header><div class="wrap flex">
+<a class="brand" href="/"><svg width="30" height="28" viewBox="0 0 34 32"><path fill="currentColor" d="M0 26L12 5H20L8 26ZM12 26L24 5H32L20 26Z"/></svg>Edgeflow</a>
+<a href="/" class="nav">Сканер</a><a href="/journal" class="nav">Журнал</a><a class="nav active" href="/simulator">Симулятор</a>
+</div></header>
+<main class="wrap">
+<div class="flex intro"><div><h1>Симулятор вилок</h1><p id="period">Загружаем историю…</p></div>
+<a id="export" hidden class="push primary" download="Edgeflow-sim.xlsx" href="/api/simulator.xlsx">↓ &nbsp; Скачать Excel</a></div>
+<div id="dash" hidden>
+<section class="overview">
+<div class="card curve"><div class="flex"><h2>Расчётная прибыль пар</h2><span class="push" id="state"></span></div>
+<strong id="profit"></strong><div id="chart"></div><div class="flex axis"><span id="from"></span><span class="push" id="to"></span></div></div>
+<div class="card totals" id="totals"></div></section>
+<p class="notice">Виртуальные сделки · В расчёт прибыли входят только пары. Непокрытые покупки показаны отдельно. Фактический приём ставок Duel неизвестен.</p>
+<section class="card log">
+<div class="flex controls"><h2>Журнал <span id="count"></span></h2>
+<div class="seg" id="tabs"><button class="on" data-f="all">Все</button><button data-f="pair">Пары</button><button data-f="active">Открытые</button><button data-f="failed">Неудачные</button></div>
+<input class="push" type="search" id="search" placeholder="Поиск команды" aria-label="Поиск команды">
+<select aria-label="Биржа" id="venue"><option value="">Обе биржи</option><option>Polymarket</option><option>Predict.fun</option></select></div>
+<div class="line hdr"><span>Сигнал · МСК</span><span>Матч</span><span>Биржа</span><span>Duel</span><span>Статус</span><span>Расчёт</span></div>
+<div id="list"></div></section>
+</div></main></body></html>
