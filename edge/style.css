@@ -91,3 +91,8 @@ button.editTotal{justify-content:space-between}
 .journalSave{margin-top:14px;width:100%;justify-content:center;color:var(--a);border-color:#286457;background:#14332e}
 @media(max-width:480px){nav button{font-size:12px;padding:0 3px}nav button svg{display:none}nav.flex{gap:3px}}
 @media(max-width:480px){nav.flex{overflow-x:auto;justify-content:flex-start;gap:8px}nav button{flex-shrink:0}}
+#feedStatus:not(:empty){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:10px}
+#feedStatus section{background:var(--panel);border:var(--line);border-radius:11px;padding:13px 15px}
+#feedStatus b{color:var(--ink);font-size:13px;margin-right:12px}
+#feedStatus small{display:block;font-size:11px;margin-top:7px;line-height:1.55}
+.team .life [data-book-age]{white-space:nowrap;font-weight:500}

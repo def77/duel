@@ -14,9 +14,9 @@ def check(base='http://127.0.0.1:3000'):
             if attempt==9:
                 raise SystemExit('Нет ответа Edgeflow. Проверь systemctl status edgeflow')
             time.sleep(1)
-    if b'id="feedStatus"' not in html or b'value="both"' not in html:
+    if b'id="feedStatus"' not in html or b'app.js?v=health1' not in html:
         raise SystemExit('Сервер отдаёт старый интерфейс')
-    print('Edgeflow dual2 · Обе площадки', flush=True)
+    print('Edgeflow health1 · Обе площадки', flush=True)
     data=dict(venue='both',direct=True,stream=True,game='all',mode='',role='taker',budget=100,threshold=0)
     request=Request(base+'/scan',json.dumps(data).encode(),{'Content-Type':'application/json','X-Scan':'1'})
     for attempt in range(16):
@@ -25,12 +25,19 @@ def check(base='http://127.0.0.1:3000'):
         stats=result.get('venues',{})
         counts={v:sum(1 for m in result.get('items',[]) if m['venue']==v and any(m.get('values',[])))
                 for v in stats}
-        if len(stats)==2 and all(counts.values()) or attempt==15:
+        if (attempt>=6 and len(stats)==2 and all(counts.values())) or attempt==15:
             break
         time.sleep(2)
     for v,name in [('poly','Polymarket'),('predict','Predict.fun')]:
         if v in stats:
-            print(name,'· совпало',stats[v]['found'],'· с ценами',counts[v])
+            health=stats[v].get('health',{})
+            ms=health.get('rest')
+            print(name,'· совпало',stats[v]['found'],'· с ценами',counts[v],
+                  '· перепроверено',health.get('rechecked',0),
+                  '· WS', 'подключён' if stats[v]['ws'] else 'отключён',
+                  '· REST',f'{ms} мс' if ms is not None else '—')
+            if health and v=='poly':
+                print('Duel · время ответа, мс · прематч',health['duel']['pre'],'· лайв',health['duel']['live'])
         else:
             print(name,'· нет свежих данных')
     print(result.get('error') or result.get('note') or '')

@@ -5,6 +5,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import freshness
 import direct
 import predict
 import predict_api
@@ -14,6 +15,7 @@ URLS = {'poly':'wss://ws-subscriptions-clob.polymarket.com/ws/market',
         'predict':'wss://ws.predict.fun/ws'}
 DUEL_TTL = {True:5, False:12}
 feeds = {}
+duel_rtt = {}
 engines = {}
 lock = threading.Lock()
 checks = ThreadPoolExecutor(4)
@@ -52,6 +54,7 @@ def follow(live):
                     retry=1
                 t=time.monotonic()
                 delta=scanner.get(base+str(page['version']))
+                duel_rtt[live]=(time.time(),round(1000*(time.monotonic()-t)))
                 if delta['epoch']!=page['epoch'] or 'snapshot_complete' in delta or delta['version']<=page['version']:
                     raise ValueError('cursor reset')
                 for group in catalog: patch(catalog[group],delta.get(group,{}))
@@ -97,13 +100,16 @@ def subscribe(venue,rows,publish,changed):
     with connect(URLS[venue],additional_headers=headers,open_timeout=7,close_timeout=1,ping_interval=5,ping_timeout=5,
                  max_size=8000000) as ws:
         ws.send(json.dumps(req))
-        ping=time.monotonic()
+        ping=last=time.monotonic()
         while not changed():
+            if time.monotonic()-last>35:
+                raise TimeoutError('silent market feed')
             if venue=='poly' and time.monotonic()-ping>8:
                 ws.send('PING')
                 ping=time.monotonic()
             try: raw=ws.recv(timeout=1)
             except TimeoutError: continue
+            last=time.monotonic()
             if raw=='PONG': continue
             packet=json.loads(raw)
             if venue=='poly':
@@ -165,6 +171,9 @@ class Engine:
         self.stream={}
         self.http={}
         self.pending={}
+        self.hot=set()
+        self.rtt=None
+        self.reconnects=0
         self.profiles={}
         self.results={}
         self.online=False
@@ -204,6 +213,7 @@ class Engine:
                 subscribe(self.venue,rows,publish,lambda: rows is not self.targets)
                 retry=1
             except Exception as exc:
+                self.reconnects=getattr(self,'reconnects',0)+1
                 logging.warning('%s socket: %s',self.venue,type(exc).__name__)
                 retry=1 if self.online else min(30,retry*2)
             finally:
@@ -212,6 +222,12 @@ class Engine:
                 self.wake.set()
             time.sleep(retry)
 
+    def store_http(self,k,start,books):
+        now=time.time()
+        if books:
+            self.rtt=(now,round((now-start)*1000))
+        self.http[k]=(start,freshness.checked(books,self.http.get(k,(0,None)),start,now))
+
     def batch_books(self):
         while True:
             rows = {k:r for k,r in self.targets.items() if r.get('official')}
@@ -219,7 +235,8 @@ class Engine:
                 self.book_note=''
                 time.sleep(.5)
                 continue
-            keys = list(rows)
+            hot=getattr(self,'hot',set())
+            keys=sorted(rows,key=lambda k:k not in hot)
             try:
                 for i in range(0,len(keys),100):
                     ids = keys[i:i+100]
@@ -229,12 +246,12 @@ class Engine:
                         if self.targets.get(k) != rows[k]:
                             continue
                         books = predict.convert(rows[k],data[k]) if k in data else None
-                        self.http[k] = (start,books)
+                        self.store_http(k,start,books)
                     self.wake.set()
                 self.book_note='' if data else 'API не вернул стаканы.'
             except Exception as exc:
                 self.book_note=str(exc) if isinstance(exc,predict_api.APIError) else 'Ошибка стаканов API.'
-            time.sleep(3)
+            time.sleep(2 if hot else 3)
 
     def refresh(self,k,row,interval):
         if row.get('official'): return
@@ -245,7 +262,8 @@ class Engine:
             start=time.time()
             try: books=fetch_books(row)
             except Exception: books=None
-            self.http[k]=(start,books)
+            if self.targets.get(k)==row:
+                self.store_http(k,start,books)
             self.wake.set()
         pool=predict_checks if self.venue=='predict' else checks
         self.pending[k]=pool.submit(read)
@@ -278,8 +296,10 @@ class Engine:
                     self.results={p:dict(error=reason) for p in profiles}
                     states={}
                     self.targets={}
+                    self.hot=set()
                     continue
                 targets={}
+                hot=set()
                 output={}
                 # Match once per filter, independent of budget and execution mode.
                 revision=(updated,tuple((k,v[0]) for k,v in snapshot.items()),tuple(warnings),int(now))
@@ -310,11 +330,10 @@ class Engine:
                         key=(k,m['duelPath'],m['live'])
                         stream=self.stream.get(k)
                         requested,http=(0,None) if row.get('wsOnly') else self.http.get(k,(0,None))
-                        def timestamp(pair):
-                            return min(float(b['timestamp']) for b in pair)/1000 if pair else 0
-                        books=stream if timestamp(stream)>=timestamp(http) else http
-                        if not self.online or not books or now-timestamp(books)>15:
-                            self.refresh(k,row,5 if not self.online else 12)
+                        books=freshness.select(stream,http,now)
+                        raw_time=max(freshness.timestamp(stream),freshness.timestamp(http))
+                        if not self.online or not books or now-raw_time>12:
+                            self.refresh(k,row,2 if k in self.hot else 5)
                         if not books:
                             m['error']='Загрузка стакана'
                             continue
@@ -325,19 +344,34 @@ class Engine:
                         except ValueError:
                             m['error']='Стакан устарел'
                             continue
+                        if books[0].get('sourceTime'):
+                            m['rechecked']=any(values)
+                            for x,b in zip(values,books):
+                                if x: x['sourceTime']=b['sourceTime']
                         m['values']=values
                         m['transport']='WS' if books is stream else 'HTTP'
                         verified=None
                         if role=='taker' and http and now-requested<10:
-                            try: verified=(requested,price(http))
+                            try:
+                                proof=books if m.get('rechecked') else http
+                                verified=(requested,price(proof))
                             except ValueError: pass
                         record=track(states[profile].get(key,{}),values,m['odds'],m['stamp'],verified,now,threshold)
                         if record:
                             active[key]=record
-                            self.refresh(k,row,4)
+                            hot.add(k)
+                            self.refresh(k,row,2)
                     states[profile]=active
-                    output[profile]=dict(base,items=items,generated=now,ws=self.online,
+                    def latency(sample,ttl=20):
+                        return sample[1] if sample and now-sample[0]<ttl else None
+                    health=dict(rest=latency(self.rtt),reconnects=self.reconnects,
+                                duel={name:latency(duel_rtt.get(live),DUEL_TTL[live])
+                                      for live,name in [(False,'pre'),(True,'live')]},
+                                rechecked=sum(bool(m.get('rechecked')) for m in items),
+                                fresh=sum(any(m.get('values',[])) for m in items))
+                    output[profile]=dict(base,health=health,items=items,generated=now,ws=self.online,
                                          sources={str(k):v[0] for k,v in snapshot.items()})
+                self.hot=hot
                 if self.targets!=targets:
                     self.targets=targets
                     self.http={k:v for k,v in self.http.items() if k in targets}
@@ -402,6 +436,7 @@ def combined(pair,profile):
         d=ready.get(v)
         if d:
             result['venues'][v]={k:d[k] for k in ('found','checked','pm','duel','ws')}
+            if d.get('health'): result['venues'][v]['health']=d['health']
             if d.get('samples'): result['venues'][v]['samples']=d['samples']
             note=d.get('note')
         else:

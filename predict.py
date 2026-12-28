@@ -245,7 +245,7 @@ def convert(row, data):
         return [dict(price=round(1-p,8) if inverse else p,size=n) for p,n,*_ in data[side] if 0<p<1 and n>0]
     return [dict(asks=levels('bids' if inverse else 'asks',inverse),
                  bids=levels('asks' if inverse else 'bids',inverse),
-                 tick_size=row['tick'],min_order_size=0,timestamp=data['updateTimestampMs'],predict=True)
+                 tick_size=row['tick'],min_order_size=0,timestamp=data['updateTimestampMs'],predict=True,_date=data.get('_date'))
             for inverse in (False,True)]
 
 def books(row):

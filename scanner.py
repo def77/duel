@@ -10,11 +10,16 @@ ROOT = Path(__file__).parent
 cache = {}
 lock = threading.Lock()
 
-def get(url):
+def get(url,*,orderbook=False):
     req = Request(url, headers={'User-Agent':'OddsScanner/1.0','Accept-Encoding':'gzip'})
+    if orderbook: req.add_header('Cache-Control','no-cache')
     with urlopen(req, timeout=7) as res:
         data = res.read()
-        return json.loads(gzip.decompress(data) if res.headers.get('Content-Encoding')=='gzip' else data)
+        result=json.loads(gzip.decompress(data) if res.headers.get('Content-Encoding')=='gzip' else data)
+        if orderbook:
+            from freshness import response_date
+            result['_date']=response_date(res.headers)
+        return result
 
 def markets():
     with lock:
@@ -45,7 +50,7 @@ def markets():
         return rows
 
 def book(token):
-    b = get('https://clob.polymarket.com/book?token_id='+token)
+    b = get('https://clob.polymarket.com/book?token_id='+token,orderbook=True)
     if b['asset_id'] != token: raise ValueError('Неверный токен')
     return b
 

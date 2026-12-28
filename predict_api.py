@@ -45,11 +45,15 @@ class Client:
             time.sleep(max(0,self.next_request-now))
             self.next_request = time.monotonic()+.30
         req = Request(self.base+path+'?'+urlencode(params),headers={'User-Agent':'Edgeflow/1.0','Accept':'application/json'})
+        if path=='markets/orderbooks': req.add_header('Cache-Control','no-cache')
         if self.key:
             req.add_unredirected_header('x-api-key',self.key)
         try:
             with self.opener.open(req,timeout=5) as response:
                 body = json.load(response)
+                if path=='markets/orderbooks':
+                    from freshness import response_date
+                    date=response_date(response.headers)
         except HTTPError as exc:
             if exc.code == 429:
                 self.pause = time.monotonic()+60
@@ -58,6 +62,8 @@ class Client:
             raise APIError('API — ошибка сети или формата ответа') from None
         if not isinstance(body,dict) or body.get('success') is not True or not isinstance(body.get('data'),list):
             raise APIError('API — некорректный ответ')
+        if path=='markets/orderbooks':
+            for market in body['data']: market['_date']=date
         return body
 
     def categories(self):

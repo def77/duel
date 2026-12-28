@@ -78,7 +78,7 @@ def signals(data,s,now):
                 continue
             if x.get('state')!=('maker' if maker else 'confirmed') or x['total']+1e-8<s['minimum']:
                 continue
-            until=min(x['bookTime']+20,m['stamp']+(5 if m['live'] else 12))
+            until=min(x['bookTime']+(10 if x.get('sourceTime') else 20),m['stamp']+(5 if m['live'] else 12))
             if not maker:
                 until=min(until,x['verifiedUntil'])
             if not m['live']:
