@@ -5,7 +5,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const fmt=n=>n.toFixed(2),cash=n=>'$'+fmt(n),pct=n=>(n>0?'+':'')+fmt(n)+'%',cent=n=>Number((n*100).toFixed(2))+' ¢'
 const time=(t,sec=false)=>new Date(t).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:sec?'2-digit':undefined,timeZone:'Europe/Moscow'})
 const date=t=>new Date(t).toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit'})
-const codes={cs2:'CS2',val:'Valorant',dota2:'Dota 2',lol:'LoL',rl:'Rocket League',codmw:'Call of Duty'}
+const codes={cs2:'CS2',val:'Valorant',dota2:'Dota 2',lol:'LoL',rl:'Rocket League',codmw:'Call of Duty',hok:'Honor of Kings',mlbb:'Mobile Legends'}
 const paths={val:'M2 5l11 14H8L2 12ZM22 5v7l-4 5h-5Z',dota2:'M2 2L22 22H2ZM9 2H22V15Z',lol:'M5 2H13L11 5V17H20L18 22H5L7 19V5Z',cs2:'M1 4H12V8H5V16H12V20H1ZM14 4H23V13H18V16H23V20H14V10H19V8H14Z'}
 function game(k){
  const c=({val:'#ff5368',dota2:'#ff795a',cs2:'#f2ab43',lol:'#56cfff'})[k]||'#afa1ff'
@@ -219,6 +219,14 @@ function detail(r,expanded=false,bodyOnly=false){
  '<p>'+esc(r.title)+'</p></div>':
  '<button class="primary wide" data-expand>'+icon('calculator')+'Открыть расчёт</button>')
 }
+function emptyMessage(){
+ if(tab==='history')return 'История пока пуста'
+ if(failed)return 'Не удалось получить данные. Повторяем запрос…'
+ if(!last)return paused?'Сканер на паузе':'Сверяем матчи и цены…'
+ if(!last.found)return 'Совпадений с Duel пока нет. Смотрите расписание в деталях поиска.'
+ if(!current.length)return 'Матчи совпали, но нет доступных расчётов. Проверьте стаканы в деталях поиска.'
+ return tab==='alerts'?'Свежих сигналов по порогу нет':'Нет подходящих расчётов. Проверьте фильтры.'
+}
 function render(){
  const venue=$('venue').value
  $('feedStatus').innerHTML=venue==='both'&&tab!=='history'?['poly','predict'].map(v=>{
@@ -254,7 +262,7 @@ function render(){
  $('rows').innerHTML=visible.map((r,j)=>{
   let old=stale(r),t=tab==='history'?time(r.at,true):r.live?'LIVE':time(r.start)
   return '<button class="tr '+(r.key===selected?'active':'')+'" data-index="'+j+'" title="'+esc(r.title)+'"><span class="team flex">'+game(r.code)+'<div><b>'+esc(rowName(r))+'</b><small>'+t+(tab==='history'?' · '+date(r.at):r.live?'':' · '+date(r.start))+' · '+role(r)+'</small><small class="life '+(confirmed(r)?'green':'')+'">'+stateLabel(r)+'</small></div></span><span class="'+(t==='LIVE'?'live':'muted')+'">'+(t==='LIVE'?'● ':'')+t+(tab==='history'?'<small class="subdate">'+date(r.at)+' · '+role(r)+'</small>':r.live?'':'<small class="subdate">'+date(r.start)+'</small>')+'</span><span>'+(venue==='both'?'<small class="exchange">'+venueName(r.venue)+'</small>':'')+fmt(r.x.shares/(r.x.pm+r.x.fee))+'</span><span>'+fmt(r.odds)+'</span><span>'+cash(r.x.total)+'</span><strong class="'+(old?'old':r.x.roi>0?'green':'red')+'">'+pct(r.x.roi)+(old?' *':'')+'</strong>'+icon('chevron-right')+'</button>'
- }).join('')||'<div class="empty">'+(busy?'Сверяем матчи и цены…':tab==='history'?'История пока пуста':tab==='alerts'?'Свежих сигналов по порогу нет':'Нет подходящих расчётов. Проверьте фильтры и детали поиска.')+'</div>'
+ }).join('')||'<div class="empty">'+emptyMessage()+'</div>'
  $('side').innerHTML=active?detail(active):'<div class="empty">'+icon('calculator')+'<p>Выберите матч для расчёта</p></div>'
  if($('detail').open&&tab!=='history')updateDetail(current.find(r=>r.key===dialogKey))
  $('rows').dataset.expired=visible.filter(stale).length
@@ -376,6 +384,9 @@ document.addEventListener('click',e=>{
   }
   openDialog('info','<div class="flex between"><h2>Детали поиска</h2><button class="close">'+icon('x')+'</button></div>'+
   (last?(last.venues?Object.entries(last.venues).map(([v,d])=>stat(venueName(v)+' × Duel · совпало',d.found+' / '+d.pm)).join(''):stat(venueName($('venue').value),last.pm)+stat('Duel.com',last.duel))+stat('Совпадений',last.found)+stat('Проверено',last.checked)+
+  Object.entries(last.venues||{[$('venue').value]:last}).map(([v,d])=>
+  '<p><b>'+venueName(v)+'</b> · рынков '+d.pm+' · Duel в этих играх '+d.duel+'</p>'+
+  (d.samples||[]).map(([label,teams])=>teams.length?'<p>'+esc(label)+' · '+esc(teams.join(' / '))+'</p>':'').join('')).join('')+
   '<p>'+esc(last.leagues.join(' · '))+'</p>'+last.items.map(m=>'<p>'+esc(m.title)+(m.error?'<br>'+esc(m.error):'')+'</p>'+matchLinks({...m,venue:m.venue||$('venue').value})).join(''):'<p>Пока нет данных.</p>')+
   '<p>Подтверждение требует новой линии Duel и повторной проверки цены и объёма в стакане. Время рядом со статусом показывает, сколько держится доходность выше порога. Для мейкера исполнение не гарантировано.</p><p>В каждой строке первая команда относится к '+($('venue').value==='both'?'указанной площадке':venueName($('venue').value))+', вторая к Duel. Для одного матча возможны два направления. Звёздочка означает, что срок действия цены истёк.</p><a href="/edge/classic.html">Ручной расчёт, диагностика и DuelAPI ↗</a>')
  }

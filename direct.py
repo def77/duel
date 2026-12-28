@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import duel
 
 BASE='https://api-a-c7818b61-600.sptpub.com/api/v4/{}/brand/2482975601191952386/en/'
-SPORTS={'109':'cs2','110':'lol','111':'dota2','194':'val','128':'rl','118':'codmw'}
+SPORTS={'109':'cs2','110':'lol','111':'dota2','194':'val','128':'rl','118':'codmw','134':'hok','201':'mlbb'}
 
 def convert(eid,event,live,stamp):
     desc=event.get('desc') or {}

@@ -33,8 +33,8 @@ def team(value):
             'zerotenacity':'z10','fazeclan':'faze','g2esports':'g2'}.get(name,name)
 
 games={'codmw':['callofduty','codmw','callofdutymodernwarfare'],'cs2' :['cs2','counterstrike','counterstrike2','csgo'],'dota2':['dota2'],
-       'lol':['lol','leagueoflegends'],'val':['valorant','val'],'hok':['honorofkings'],
-       'r6':['rainbowsix','rainbowsixsiege'],'rl':['rocketleague'],'sc2':['starcraft2','starcraftii','starcraft']}
+       'lol':['lol','leagueoflegends'],'val':['valorant','val'],'hok':['hok','honorofkings','kingofglory'],'mlbb':['mlbb','mobilelegends','mobilelegendsbangbang'],
+       'r6':['rainbowsix','rainbowsixsiege'],'rl':['rl','rocketleague'],'sc2':['starcraft2','starcraftii','starcraft']}
 
 def sport_game(s):
     for k in ('title','key','group'):
@@ -132,6 +132,7 @@ def scan(rows,read,compare,budget,mode,game,direct=False):
     if latest:
         result['latest']=datetime.fromtimestamp(latest,timezone.utc).strftime('%d.%m.%Y %H:%M UTC')
     if not pairs:
+        result['samples']=[('Биржа',[' — '.join(r['teams']) for r in list(entries.values())[:5]]),('Duel',result['examples'])]
         if not result['duel']: result['note']='DuelAPI вернул пустое расписание.'
         elif result['expired']==result['duel']:
             result['note']='Всё расписание DuelAPI устарело. Последний старт '+result['latest']+'. Коэффициенты не запрашивались.'

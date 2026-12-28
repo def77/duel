@@ -23,7 +23,7 @@ HELP = ('Edgeflow · /settings — фильтры\n'
         '/now — текущие вилки\n/journal — журнал и расчёт исходов\n'
         '/budget 100 — бюджет в $\n/roi 0,5 — порог в процентах\n'
         '/pause — пауза уведомлений\n/resume — включить\n/status — состояние')
-GAMES={'cs2':'CS2','dota2':'Dota 2','val':'Valorant','lol':'LoL','codmw':'CoD','rl':'Rocket League'}
+GAMES={'cs2':'CS2','dota2':'Dota 2','val':'Valorant','lol':'LoL','codmw':'CoD','rl':'Rocket League','hok':'HoK','mlbb':'MLBB'}
 CHOICES={'venue':{'both':'Обе','poly':'Polymarket','predict':'Predict.fun'},
          'mode':{'':'Все','0':'Прематч','1':'Лайв'},
          'role':{'taker':'Тейкер','maker':'Мейкер','improve':'Мейкер +1 шаг'}}
@@ -382,7 +382,7 @@ class Bot:
         for field,choices in CHOICES.items():
             buttons.append([button(v,f'set:{field}:{k}',s[field]==k) for k,v in choices.items()])
         games=[button(v,'game:'+k,k in s['games']) for k,v in GAMES.items()]
-        buttons.extend([games[:3],games[3:],[button('Все игры','game:all',len(s['games'])==len(GAMES))]])
+        buttons.extend([games[:3],games[3:6],games[6:],[button('Все игры','game:all',len(s['games'])==len(GAMES))]])
         nums=[button(label+' · '+('нет' if k=='limit' and not s[k] else f'{s[k]:g}'),'number:'+k)
               for k,(label,_,_) in NUMBERS.items()]
         buttons.extend([nums[:2],nums[2:],[button('Включить уведомления' if s['paused'] else 'Пауза','toggle')]])

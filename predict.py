@@ -122,7 +122,7 @@ def parse(data, now):
         c = edge['node']
         slug = c['slug']
         names = re.search(r'^.*?: (.+?) vs (.+?) \(BO[13579]\)',c['title'],re.I)
-        codes = re.fullmatch(r'(cs2|dota2|val|lol|rl|codmw)-(\w+)-(\w+)-\d{4}-\d\d-\d\d',slug)
+        codes = re.fullmatch(r'(cs2|dota2|val|lol|rl|codmw|hok|mlbb)-(\w+)-(\w+)-\d{4}-\d\d-\d\d',slug)
         if not names or not codes or not c.get('startsAt'): continue
         start = datetime.fromisoformat(c['startsAt'].replace('Z','+00:00')).timestamp()
         if start <= now and slug not in live: continue

@@ -402,6 +402,7 @@ def combined(pair,profile):
         d=ready.get(v)
         if d:
             result['venues'][v]={k:d[k] for k in ('found','checked','pm','duel','ws')}
+            if d.get('samples'): result['venues'][v]['samples']=d['samples']
             note=d.get('note')
         else:
             note=(snapshots[v] or {}).get('error') or 'обновляем расчёты'
