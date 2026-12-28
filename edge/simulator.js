@@ -57,11 +57,14 @@ $('tabs').onclick=e=>{
  render()
 }
 const legacy=new URLSearchParams(location.search).get('legacy')==='1'
+const archive=!legacy&&new URLSearchParams(location.search).get('previous')==='1'
 let order='exchange',latest
-if(legacy)$('export').href+='?legacy=1'
+if(legacy||archive)$('export').href+=legacy?'?legacy=1':'?previous=1'
 function show(data){
  const i=data.info
  const models=i.models
+ $('life').hidden=!i.lifetimes
+ if(i.lifetimes)showLife(i)
  if(models){
    $('models').innerHTML=Object.entries(models).map(([k,v])=>{
     const rate=v.rate==null?'—':v.rate.toFixed(1)+'%'
@@ -69,7 +72,7 @@ function show(data){
     return `<button data-order="${k}" class="${k===order?'on':''}"><b>${k==='duel'?'Duel → Биржа':'Биржа → Duel'}</b> · +${cash(v.profit)}
     <small>Пар ${v.pairs} · ${rate} завершённых попыток · без покрытия ${v.exposed}</small>
     <small>Риск ${cash(v.risk)} · изменение цены ${slip} · без средств ${v.funds}</small></button>`
-   }).join('')+(i.legacy?'<a href="/simulator?legacy=1">Предыдущий эксперимент ↗</a>':'')
+   }).join('')+(archive?'<a href="/simulator">← К текущему тесту</a>':i.previous?'<a href="/simulator?previous=1">Прошлый парный тест ↗</a>':'')+(i.legacy?'<a href="/simulator?legacy=1">Первый эксперимент ↗</a>':'')
  }else if(legacy)$('models').innerHTML='<a href="/simulator">← К парному тесту</a>'
  rows=data.rows.filter(r=>!models||r.order===order)
  const pairs=rows.filter(r=>r.status==='both')
@@ -84,7 +87,7 @@ $('models').onclick=e=>{
 }
 async function refresh(){
  try{
-  const res=await fetch('/api/simulator'+(legacy?'?legacy=1':''),{cache:'no-store',signal:AbortSignal.timeout(8000)})
+  const res=await fetch('/api/simulator'+(legacy?'?legacy=1':archive?'?previous=1':'?life=1'),{cache:'no-store',signal:AbortSignal.timeout(8000)})
   if(!res.ok)throw Error()
   const data=await res.json(),i=data.info
   $('dash').hidden=$('export').hidden=!i
@@ -101,3 +104,45 @@ async function refresh(){
  finally{setTimeout(refresh,10000)}
 }
 refresh()
+
+function duration(r){return r.last-r.start}
+function lifeRows(i){
+ return i.lifetimes.filter(r=>(!$('marketFilter').value||r.venue===$('marketFilter').value)&&
+  (!$('phase').value||String(r.stage)===$('phase').value))
+}
+function fields(r){
+ return [date(r.start),r.title,r.venue==='poly'?'Polymarket':'Predict.fun',r.team,r.stage?'Лайв':'Прематч',
+  duration(r).toFixed(1),r.peak.toFixed(2),({open:'Активна',closed:'Ниже порога',gap:'Нет данных',end:'Конец теста'})[r.status]]
+}
+function showLife(i){
+ const signals=lifeRows(i)
+ const times=signals.filter(r=>r.status==='closed').map(duration).sort((a,b)=>a-b)
+ const n=times.length,active=signals.filter(r=>r.status==='open').length
+ const median=n?(times[Math.floor((n-1)/2)]+times[Math.floor(n/2)])/2:null
+ const stats=[['Активны на срезе',active],['Завершены',n],['Прерваны',signals.length-active-n],
+  ['Медиана',n?median.toFixed(1)+' с':'—'],['Держались ≥ 10 с',n?Math.round(times.filter(t=>t>=10).length/n*100)+'%':'—']]
+ const bins=[0,2,5,10,30,60,Infinity]
+ $('lifeStats').innerHTML='<div class="lifeGrid">'+stats.map(([k,v])=>`<div>${k}<b>${v}</b></div>`).join('')+'</div>'+
+ (n?'<div class="lifeGrid bins">'+bins.slice(1).map((max,j)=>{
+  const count=times.filter(t=>t>=bins[j]&&t<max).length
+  return `<div>${max===Infinity?'≥ 60':bins[j]+'–'+max} с <strong>${count}</strong><div><i style="width:${100*count/n}%"></i></div></div>`
+ }).join('')+'</div>':'')+
+ '<p class="notice">'+(!signals.length?'Пока нет подтверждённых сигналов по этому фильтру. ':'')+
+ 'В статистику длительности входят только сигналы с наблюдаемым падением ниже порога. Пропуски данных и конец теста отмечены отдельно. Один замер даёт 0 с наблюдения.</p>'
+ $('lifeCSV').disabled=!signals.length
+ $('episodes').innerHTML=signals.slice(0,100).map(r=>{
+  const [stamp,title,venue,team,mode,seconds,peak,status]=fields(r).map(esc)
+  return `<div class="episode"><div><b>${title}</b><small>${stamp} МСК · ${mode} · ${venue} · ${team}</small></div><div><b>${seconds} с · пик ${peak}%</b><small>${status}</small></div></div>`
+ }).join('')+(signals.length>100?'Последние 100 записей. Полный список в CSV.':signals.length?'':'Нет записей')
+}
+$('phase').onchange=$('marketFilter').onchange=()=>showLife(latest.info)
+$('lifeCSV').onclick=()=>{
+ const lines=[['Старт МСК','Матч','Биржа','Команда на бирже','Стадия','Наблюдение, с','Пик ROI, %','Статус'],...lifeRows(latest.info).map(fields)]
+ const quote=s=>'"'+s.replace(/^([\s]*[=@+\-])/,"'$1").replaceAll('"','""')+'"'
+ const url=URL.createObjectURL(new Blob(['\ufeff'+lines.map(row=>row.map(quote).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}))
+ const a=document.createElement('a')
+ a.href=url
+ a.download='Edgeflow-lifetimes.csv'
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(url),5000)
+}

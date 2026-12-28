@@ -57,20 +57,26 @@ def view(t,now):
                 planB=t.get('planB',None if bought else t.get('hedge')))
 
 
-def snapshot(legacy=False):
+def snapshot(legacy=False,previous=False,life=False):
     old=paper.ROOT/'week.sqlite3'
     pair=paper.ROOT/'comparison.sqlite3'
-    path=old if legacy or not pair.exists() else pair
+    current=paper.ROOT/paper.CURRENT
+    path=old if legacy else pair if previous else current if current.is_file() else pair if pair.is_file() else old
     if not path.is_file():
         return dict(rows=[],info=None)
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=2)) as db:
         db.execute('BEGIN')
         info=json.loads(db.execute('SELECT body FROM run WHERE id=1').fetchone()[0])
         trades=[json.loads(r[0]) for r in db.execute('SELECT body FROM attempts')]
+        if path==current and life:
+            cursor=db.execute('SELECT venue,stage,title,team,start,last,peak,status FROM lifetimes ORDER BY start DESC')
+            names=[c[0] for c in cursor.description]
+            info['lifetimes']=[dict(zip(names,row)) for row in cursor]
     now=info['last']
     info.update(bank=paper.BANK,free=paper.available(trades,now),
                 done=info['last']>=info['end'],stale=time.time()-info['last']>60 and info['last']<info['end'])
-    if path==pair:
+    if path!=old:
+        info['previous']=path==current and pair.is_file()
         info.pop('free')
         info['legacy']=old.exists()
         info['models']={order:paper.metrics((t for t in trades if t['order']==order),now)

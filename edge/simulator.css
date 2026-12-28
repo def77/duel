@@ -49,3 +49,15 @@ header .brand{width:100%}header .nav{padding-bottom:7px}
 #models small{display:block;color:var(--muted);font-size:12px}
 #models a{width:100%;text-align:right}
 #models:empty{display:none}
+.lifespan{padding:20px;margin:18px 0}
+.lifespan .controls{flex-wrap:wrap;padding:0;border:none}
+.lifespan .notice{font-size:12px;line-height:1.55;margin:13px 0}
+.lifeGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:16px;font-size:12px;color:var(--muted)}
+.lifeGrid b{display:block;color:var(--fg);font-size:22px;margin-top:6px}
+.bins{padding-top:20px}.bins strong{float:right;color:var(--fg)}
+.bins div div{background:var(--line);margin-top:7px;border-radius:4px;overflow:hidden}
+.bins i{display:block;height:6px;background:var(--accent)}
+.lifespan summary{color:var(--accent);cursor:pointer}
+.episode{border-top:1px solid var(--line);margin-top:12px;padding-top:12px;display:flex;justify-content:space-between;gap:12px;font-size:13px;overflow-wrap:anywhere}
+.episode div+div{text-align:right;flex-shrink:0}.episode small{display:block;color:var(--muted);margin-top:6px}
+@media(max-width:600px){.lifespan{padding:14px}.lifespan h2{width:100%}.lifespan .push{margin:0}.episode{display:block}.episode div+div{text-align:left;margin-top:8px}}

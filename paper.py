@@ -3,12 +3,14 @@ import json
 import math
 import os
 import sqlite3
+import statistics
 import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler, Request
 
 WEEK=7*86400
+CURRENT='lifetime.sqlite3'
 BANK=500000  # All cash amounts are integer cents.
 BUDGET=1000
 ROI=.5
@@ -40,9 +42,13 @@ def fresh(m,now):
             and (m['live'] or m['start']>now))
 
 
+def book_fresh(x,now):
+    return -3<=now-x['bookTime']<(10 if x.get('sourceTime') else 20)
+
+
 def confirmed(m,x,now):
     return (x and x.get('role')=='taker' and x.get('state')=='confirmed'
-            and x['verifiedUntil']>now and -3<=now-x['bookTime']<20
+            and x['verifiedUntil']>now and book_fresh(x,now)
             and x['profit']>0 and x['roi']+1e-9>=ROI and fresh(m,now))
 
 
@@ -131,7 +137,7 @@ def reverse(t,m,now,ending):
             t.update(status='price',reason='odds',checked=now,nextOdds=odds)
             return
         # Do not place the first leg if the latest visible book already fails.
-        if not x or not -3<=now-x['bookTime']<20 or x['bookTime']<t['book']:
+        if not x or not book_fresh(x,now) or x['bookTime']<t['book']:
             return
         q=fill(m,i,x,t['size'],t['limit'])
         if not q:
@@ -143,7 +149,7 @@ def reverse(t,m,now,ending):
                      firstBook=x['bookTime'],hedge=q['hedge'],exchange=t['planA']+t['planB']-q['hedge'])
         return
     # After Duel has accepted, changing Duel odds cannot change the contracted payout.
-    if not x or not -3<=now-x['bookTime']<20 or x['bookTime']<t['firstBook']:
+    if not x or not book_fresh(x,now) or x['bookTime']<t['firstBook']:
         return
     if (x['bookTime']<=t['firstBook'] or x['bookTime']<start) and x.get('verifiedUntil',0)-10<start:
         return
@@ -198,6 +204,12 @@ def compare_report(run):
                       f"Без покрытия {v['exposed']} · риск ${v['risk']/100:,.2f}",
                       f"Если все непокрытые проиграют · ${(v['profit']-v['risk'])/100:+,.2f}",
                       f"Среднее изменение цены покупки · {slip}"])
+    if run.measure:
+        life=life_summary(run.db)
+        median='—' if life['median'] is None else f"{life['median']:.1f} с"
+        lines.extend(['','Жизнь вилок от первого подтверждения',
+                      f"Активны {life['active']} · завершены {life['closed']} · прерваны {life['interrupted']}",
+                      f"Медиана завершённых {median} · от 10 с {life['ten']} из {life['closed']}"])
     outcomes={}
     for key,t in run.trades.items():
         outcomes.setdefault(key.split(':',1)[1],{})[t['order']]=t['status']
@@ -229,7 +241,7 @@ def advance(t,m,now,ending=False):
     odds=m['odds'][1-i]
     if first:
         x=(m.get('values') or [None,None])[i]
-        if not x or now-x['bookTime']>20 or x['bookTime']<t['book']:
+        if not x or not book_fresh(x,now) or x['bookTime']<t['book']:
             return
         # A new book event or a subsequent independent HTTP check is required.
         if (x['bookTime']<=t['book'] or x['bookTime']<t['at']) and x.get('verifiedUntil',0)-10<t['at']:
@@ -266,11 +278,65 @@ def available(trades,now):
     return cash
 
 
+def life_summary(db):
+    durations=[]
+    live=interrupted=0
+    for status,seconds in db.execute('SELECT status, last-start FROM lifetimes'):
+        if status=='closed':
+            durations.append(seconds)
+        elif status=='open':
+            live+=1
+        else:
+            interrupted+=1
+    return dict(active=live,interrupted=interrupted,closed=len(durations),
+                median=statistics.median(durations) if durations else None,
+                ten=sum(t>=10 for t in durations))
+
+
+def observe(db,matches,now,ending):
+    # The same event can cross the threshold repeatedly and on both exchanges.
+    # Measure once per direction, regardless of bankroll and order of execution.
+    active={tuple(json.loads(key)): (uid,last) for uid,key,last in
+            db.execute("SELECT id,signal,last FROM lifetimes WHERE status='open'")}
+    for key,(uid,last) in list(active.items()):
+        venue,market,side,stage,event=key
+        m=matches.get((venue,market))
+        vals=(m.get('values') or []) if m else []
+        x=vals[side] if len(vals)>side else None
+        status='end' if ending else 'gap'
+        if (not ending and 0<=now-last<=2.5 and x and m['live']==stage
+                and (m.get('duelPath') or m['slug'])==event and fresh(m,now)
+                and book_fresh(x,now)):
+            if x['profit']>0 and x['roi']+1e-9>=ROI:
+                db.execute('UPDATE lifetimes SET last=?,peak=max(peak,?) WHERE id=?',(now,x['roi'],uid))
+                continue
+            status='closed'
+        db.execute('UPDATE lifetimes SET status=? WHERE id=?',(status,uid))
+        del active[key]
+    if ending:
+        return
+    for (venue,market),m in matches.items():
+        for side,x in enumerate(m.get('values') or []):
+            if not confirmed(m,x,now):
+                continue
+            key=(venue,market,side,m['live'],m.get('duelPath') or m['slug'])
+            if key not in active:
+                db.execute("""INSERT INTO lifetimes(signal,venue,stage,title,team,start,last,peak,status)
+                              VALUES(?,?,?,?,?,?,?,?,'open')""",
+                           (json.dumps(key),venue,m['live'],m['title'],m['teams'][side],now,now,x['roi']))
+
+
 class Run:
-    def __init__(self,path,now,paired=False):
+    def __init__(self,path,now,paired=False,measure=False):
+        self.measure=measure
         self.paired=paired
         self.db=sqlite3.connect(path)
         with self.db:
+            if measure:
+                self.db.execute("""CREATE TABLE IF NOT EXISTS lifetimes(
+                    id INTEGER PRIMARY KEY,signal TEXT,venue TEXT,stage INTEGER,title TEXT,
+                    team TEXT,start REAL,last REAL,peak REAL,status TEXT)""")
+                self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS active_signal ON lifetimes(signal) WHERE status='open'")
             self.db.execute('CREATE TABLE IF NOT EXISTS run(id INTEGER PRIMARY KEY, body TEXT)')
             self.db.execute('CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY, body TEXT)')
             self.db.execute('INSERT OR IGNORE INTO run VALUES(1,?)',
@@ -284,6 +350,7 @@ class Run:
         ending=now>=info['end']
         now=min(now,info['end'])
         dirty=set()
+        candidates=[]
         if not ending:
             info['polls']+=1
             if data.get('error') or not data.get('venues'):
@@ -304,7 +371,6 @@ class Run:
             orders=('exchange','duel') if self.paired else ('exchange',)
             cash={o:available((t for t in self.trades.values() if t.get('order','exchange')==o),now)
                   for o in orders}
-            candidates=[]
             for (venue,market),m in matches.items():
                 for i,x in enumerate(m.get('values') or []):
                     if confirmed(m,x,now):
@@ -326,8 +392,12 @@ class Run:
                             cash[order]-=amount
                     self.trades[key]=t
                     dirty.add(key)
-        if dirty or ending or now-self.saved>=15:
+        tracking=self.measure and not ending and (candidates or self.db.execute(
+            "SELECT 1 FROM lifetimes WHERE status='open' LIMIT 1").fetchone())
+        if tracking or dirty or ending or now-self.saved>=15:
             with self.db:
+                if self.measure:
+                    observe(self.db,matches,now,ending)
                 self.db.executemany('INSERT OR REPLACE INTO attempts VALUES(?,?)',
                                     [(key,json.dumps(self.trades[key],ensure_ascii=False)) for key in dirty])
                 self.db.execute('UPDATE run SET body=? WHERE id=1',(json.dumps(info),))
@@ -399,8 +469,9 @@ def summary():
 
 def main():
     os.umask(0o077)
-    run=Run(ROOT/'comparison.sqlite3',time.time(),paired=True)
-    old=Run(ROOT/'week.sqlite3',time.time()) if (ROOT/'week.sqlite3').exists() else None
+    run=Run(ROOT/CURRENT,time.time(),paired=True,measure=True)
+    previous=[Run(ROOT/file,time.time(),paired=paired)
+              for file,paired in [('week.sqlite3',False),('comparison.sqlite3',True)] if (ROOT/file).is_file()]
     last=0
     while True:
         started=time.monotonic()
@@ -410,13 +481,14 @@ def main():
             data={}
         now=time.time()
         done=run.tick(data,now)
-        if old and old.info['last']<old.info['end']:
-            old.tick(data,now)
+        for old in previous:
+            if old.info['last']<old.info['end']:
+                old.tick(data,now)
         if done or started-last>=10:
             publish(run,ROOT)
             last=started
         if done:
-            if old:
+            for old in previous:
                 old.db.close()
             run.db.close()
             return

@@ -287,7 +287,8 @@ class Handler(BaseHTTPRequestHandler):
             if path.path=='/api/journal': return self.journal()
             if path.path in ('/api/simulator','/api/simulator.xlsx'):
                 import simlog
-                snapshot=simlog.snapshot(legacy=q.get('legacy')==['1'])
+                snapshot=simlog.snapshot(legacy=q.get('legacy')==['1'],previous=q.get('previous')==['1'],
+                                         life=q.get('life')==['1'] and not path.path.endswith('.xlsx'))
                 if path.path.endswith('.xlsx'):
                     data=simlog.export(snapshot['rows'])
                     mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
