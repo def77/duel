@@ -2,17 +2,18 @@
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Доступ · Edgeflow</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#090e14;color:#ebf1f8;font:15px/1.5 system-ui,sans-serif}
+*{box-sizing:border-box}body{color-scheme:dark;margin:0;background:var(--bg,#090e14);color:var(--fg,#ebf1f8);font:15px/1.5 system-ui,sans-serif}
 main{width:min(800px,92%);margin:6vh auto}header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+html[data-theme] body header{background:transparent}
 header{margin-bottom:34px}strong{font-size:23px;letter-spacing:-1px;margin-right:auto}
-em{color:#49e4b7;font-weight:1000;margin-right:8px}section{border:1px solid #263441;border-radius:16px;background:#121a23;padding:clamp(16px,4vw,30px);margin-bottom:16px}
-h1,h2{margin:0 0 8px;letter-spacing:-.6px}h2{font-size:20px}p,small{color:#9baec3}small{display:block;font-size:13px}
-button,input,select,a{font:inherit;color:inherit;border:1px solid #344354;background:#17222e;border-radius:9px;padding:10px 14px;text-decoration:none;max-width:100%}
-button,a{cursor:pointer;display:inline-block;font-weight:600}button:hover,a:hover{border-color:#49e4b7}
-.primary{color:#09221b;background:#49e4b7;border-color:transparent}.off,#error{color:#ff938e}
-.line{border-top:1px solid #283442;padding:17px 0}.fill{flex:1;min-width:145px;overflow-wrap:anywhere}
+em{color:var(--accent,#49e4b7);font-weight:1000;margin-right:8px}section{border:1px solid var(--stroke,#263441);border-radius:var(--rad,16px);background:var(--card,#121a23);padding:clamp(16px,4vw,30px);margin-bottom:16px}
+h1,h2{margin:0 0 8px;letter-spacing:-.6px}h2{font-size:20px}p,small{color:var(--muted,#9baec3)}small{display:block;font-size:13px}
+button,input,select,a{font:inherit;color:inherit;border:1px solid var(--stroke,#344354);background:var(--surface,#17222e);border-radius:9px;padding:10px 14px;text-decoration:none;max-width:100%}
+button,a{cursor:pointer;display:inline-block;font-weight:600}button:hover,a:hover{border-color:var(--accent,#49e4b7)}
+.primary{color:var(--on,#09221b);background:var(--accent,#49e4b7);border-color:transparent}.off,#error{color:var(--red,#ff938e)}
+.line{border-top:1px solid var(--stroke,#283442);padding:17px 0}.fill{flex:1;min-width:145px;overflow-wrap:anywhere}
 #login{max-width:465px;margin:12vh auto}#login a,#login button{width:100%;text-align:center;margin-top:12px}
-#issued{margin-top:22px}#issued input{min-width:150px;flex:1}#users{margin-top:20px}#error{position:sticky;top:8px;background:#151c26}
+#issued{margin-top:22px}#issued input{min-width:150px;flex:1}#users{margin-top:20px}#error{position:sticky;top:8px;background:var(--card,#151c26)}
 [hidden]{display:none!important}@media(max-width:540px){.line .fill{flex-basis:100%}.row{gap:8px}button,select{padding:9px;font-size:14px}}
 </style></head>
 <body><main>

@@ -55,6 +55,15 @@ class WebTest(unittest.TestCase):
         self.call('/auth/login',data=dict(code=code),status=401)
         return uid,cookie.split(';')[0]
 
+    def test_account_palette(self):
+        self.assertNotIn(b'/edge/theme.',self.call('/login'))
+        for uid in (1,2):
+            user=self.login(uid)
+            self.call('/api/settings',user,dict(key='theme',value='lavender'))
+            page=self.call('/account',user)
+            self.assertLess(page.index(b'"theme": "lavender"'),page.index(b'/edge/theme.js'))
+            self.assertIn(b'/edge/theme.css',page)
+
     def test_isolation(self):
         user,other=self.login(2),self.login(3)
         self.call('/',status=303)

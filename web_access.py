@@ -220,6 +220,10 @@ class Gateway(BaseHTTPRequestHandler):
         if path=='/account' or path in PAGES:
             if path=='/simulator' and not admin:return denied()
             text=(ROOT/('edge/access.html' if path=='/account' else PAGES[path])).read_text()
+            if path=='/account':
+                # Login shares this template but has no access to authenticated assets.
+                text=text.replace('</head>', '<link rel="stylesheet" href="/edge/theme.css?v=1">'
+                                  '<script src="/edge/theme.js?v=1"></script></head>')
             if path=='/':
                 text=text.replace('app.js?v=book2','app.js?v=book2-access1')
                 text=re.sub(r'<a class="circle" href="/edge/classic.html".*?</a>',
