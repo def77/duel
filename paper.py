@@ -11,6 +11,7 @@ from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler, Requ
 
 WEEK=7*86400
 CURRENT='lifetime.sqlite3'
+PREMATCH='prematch.sqlite3'
 BANK=500000  # All cash amounts are integer cents.
 BUDGET=1000
 ROI=.5
@@ -217,14 +218,14 @@ def exposure(t):
 def metrics(rows,now):
     rows=list(rows)
     pairs=[t for t in rows if t['status']=='both']
-    exposed=[t for t in rows if t['status']=='exposed']
+    exposed=[t for t in rows if t['status'] in ('duel','exposed')]
     pending=sum(t['status'] in ('book','duel') for t in rows)
     slips=[100*(t['avg']-t['signalAvg']) for t in pairs if 'signalAvg' in t]
     closed=len(rows)-pending
     return dict(protected=sum(bool(t.get('protection')) for t in pairs),
                 partialHedges=sum(t.get('reason')=='partial' for t in exposed),
                 protectionPnl=sum(t['profit'] for t in pairs if t.get('protection')),
-                count=len(rows),pending=pending,pairs=len(pairs),exposed=len(exposed),
+                count=len(rows),pending=pending,pairs=len(pairs),exposed=sum(exposure(t)>0 for t in exposed),
                 funds=sum(t['status']=='funds' for t in rows),
                 rate=100*len(pairs)/closed if closed else None,
                 slip=sum(slips)/len(slips) if slips else None,
@@ -236,7 +237,8 @@ def compare_report(run):
     meta=run.info
     now=meta['last']
     state='завершён' if now>=meta['end'] else 'идёт'
-    lines=[f'Парный тест · {state} · МСК',f"{clock(meta['start'])} → {clock(meta['end'])}",
+    title='Только прематч' if run.prematch else 'Парный тест'
+    lines=[f'{title} · {state} · МСК',f"{clock(meta['start'])} → {clock(meta['end'])}",
            f'Срез {clock(now)} · два банка по $5 000',
            f'Тейкер ≥ {ROI}% · до ${BUDGET} на пару · задержки от {DELAY} с']
     for order,label in [('exchange','Биржа → Duel'),('duel','Duel → Биржа')]:
@@ -373,7 +375,8 @@ def observe(db,matches,now,ending):
 
 
 class Run:
-    def __init__(self,path,now,paired=False,measure=False):
+    def __init__(self,path,now,paired=False,measure=False,prematch=False):
+        self.prematch=prematch
         self.measure=measure
         self.paired=paired
         self.db=sqlite3.connect(path)
@@ -388,8 +391,11 @@ class Run:
             self.db.execute('CREATE TABLE IF NOT EXISTS run(id INTEGER PRIMARY KEY, body TEXT)')
             self.db.execute('CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY, body TEXT)')
             self.db.execute('INSERT OR IGNORE INTO run VALUES(1,?)',
-                (json.dumps(dict(start=now,end=now+WEEK,last=now,polls=0,errors=0,partial=0,coverage=0)),))
+                (json.dumps(dict(start=now,end=now+WEEK,last=now,prematch=prematch,polls=0,errors=0,partial=0,coverage=0)),))
         self.info=json.loads(self.db.execute('SELECT body FROM run').fetchone()[0])
+        if self.info.get('prematch',False)!=prematch:
+            self.db.close()
+            raise ValueError('Simulation mode mismatch')
         self.trades={k:json.loads(v) for k,v in self.db.execute('SELECT id,body FROM attempts')}
         self.saved=self.info['last']
 
@@ -408,11 +414,16 @@ class Run:
             else:
                 info['coverage']+=max(0,min(2,now-info['last']))
         info['last']=now
-        matches={(m['venue'],str(m['id'])):m for m in data.get('items',[])}
+        matches={(m['venue'],str(m['id'])):m for m in data.get('items',[])
+                 if not self.prematch or (m.get('live') is False and (m.get('start') or 0)>now)}
         for key,t in self.trades.items():
             if t['status'] in ('book','duel'):
                 status=t['status']
                 free=0
+                if self.prematch and now>=t['start']:
+                    t.update(status='timeout' if status=='book' else 'exposed',reason='kickoff',checked=now)
+                    dirty.add(key)
+                    continue
                 if status=='duel' and t.get('protectPoly'):
                     free=available((r for r in self.trades.values() if r.get('order')=='duel'),now)
                 advance(t,matches.get((t['venue'],t['market'])),now,ending,free)
@@ -503,15 +514,16 @@ def report(run):
 
 
 def publish(run,root):
-    temp=root/'report.tmp'
+    name='prematch' if run.prematch else 'report'
+    temp=root/(name+'.tmp')
     temp.write_text((compare_report(run) if run.paired else report(run))+'\n')
     temp.chmod(0o644)
-    temp.replace(root/'report.txt')
+    temp.replace(root/(name+'.txt'))
 
 
-def summary():
+def summary(prematch=False):
     try:
-        path=ROOT/'report.txt'
+        path=ROOT/('prematch.txt' if prematch else 'report.txt')
         text=path.read_text()
         if time.time()-path.stat().st_mtime>60 and '· завершён ·' not in text:
             return '⚠ Нет свежего отчёта. Последний снимок\n'+text
@@ -522,30 +534,31 @@ def summary():
 
 def main():
     os.umask(0o077)
-    run=Run(ROOT/CURRENT,time.time(),paired=True,measure=True)
-    previous=[Run(ROOT/file,time.time(),paired=paired)
-              for file,paired in [('week.sqlite3',False),('comparison.sqlite3',True)] if (ROOT/file).is_file()]
-    last=0
-    while True:
+    now=time.time()
+    runs=[Run(ROOT/CURRENT,now,paired=True,measure=True),
+          Run(ROOT/PREMATCH,now,paired=True,measure=True,prematch=True)]
+    runs.extend(Run(ROOT/file,now,paired=paired)
+                for file,paired in [('week.sqlite3',False),('comparison.sqlite3',True)] if (ROOT/file).is_file())
+    last=None
+    while runs:
         started=time.monotonic()
         try:
-            data=scan() if time.time()<run.info['end'] else {}
+            data=scan() if any(now<r.info['end'] for r in runs) else {}
         except (OSError,ValueError):
             data={}
         now=time.time()
-        done=run.tick(data,now)
-        for old in previous:
-            if old.info['last']<old.info['end']:
-                old.tick(data,now)
-        if done or started-last>=10:
-            publish(run,ROOT)
+        refresh=last is None or started-last>=10
+        for run in runs.copy():
+            done=run.info['last']>=run.info['end'] or run.tick(data,now)
+            if run.measure and (done or refresh):
+                publish(run,ROOT)
+            if done:
+                run.db.close()
+                runs.remove(run)
+        if refresh:
             last=started
-        if done:
-            for old in previous:
-                old.db.close()
-            run.db.close()
-            return
-        time.sleep(max(.1,1-(time.monotonic()-started)))
+        if runs:
+            time.sleep(max(.1,1-(time.monotonic()-started)))
 
 
 if __name__=='__main__':

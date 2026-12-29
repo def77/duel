@@ -64,11 +64,20 @@ $('tabs').onclick=e=>{
  for(const btn of $('tabs').children)btn.classList.toggle('on',btn.dataset.f===filter)
  render()
 }
-const legacy=new URLSearchParams(location.search).get('legacy')==='1'
-const archive=!legacy&&new URLSearchParams(location.search).get('previous')==='1'
+const query=new URLSearchParams(location.search)
+const run=['prematch','previous','legacy'].find(key=>query.get(key)==='1')||'current'
+const legacy=run==='legacy',archive=run==='previous'
+const suffix=run==='current'?'':'?'+run+'=1'
 let order='exchange',latest
-document.querySelector('[data-run='+(legacy?'legacy':archive?'previous':'current')+']').setAttribute('aria-current','page')
-if(legacy||archive)$('export').href+=legacy?'?legacy=1':'?previous=1'
+document.querySelector('[data-run='+run+']').setAttribute('aria-current','page')
+$('export').href+=suffix
+if(run==='prematch'){
+ $('export').download='Edgeflow-prematch.xlsx'
+ $('phase').value='0'
+ $('phase').disabled=true
+ document.querySelector('h1').textContent='Симулятор · только прематч'
+}
+
 function show(data){
  const i=data.info
  const models=i.models
@@ -97,7 +106,7 @@ $('models').onclick=e=>{
 }
 async function refresh(){
  try{
-  const res=await fetch('/api/simulator'+(legacy?'?legacy=1':archive?'?previous=1':'?life=1'),{cache:'no-store',signal:AbortSignal.timeout(8000)})
+  const res=await fetch('/api/simulator'+(suffix||'?life=1'),{cache:'no-store',signal:AbortSignal.timeout(8000)})
   if(!res.ok)throw Error()
   const data=await res.json(),i=data.info
   $('dash').hidden=$('export').hidden=!i

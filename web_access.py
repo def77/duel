@@ -216,7 +216,7 @@ class Gateway(BaseHTTPRequestHandler):
             return self.reply(text.encode(),mime='text/html; charset=utf-8')
         if path in ('/api/simulator','/api/simulator.xlsx') and admin:
             query=urlsplit(self.path).query
-            return self.forward(path+('?'+query if query in ('life=1','legacy=1','previous=1') else ''))
+            return self.forward(path+('?'+query if query in ('life=1','legacy=1','previous=1','prematch=1') else ''))
         if path=='/account' or path in PAGES:
             if path=='/simulator' and not admin:return denied()
             text=(ROOT/('edge/access.html' if path=='/account' else PAGES[path])).read_text()

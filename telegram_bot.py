@@ -594,6 +594,9 @@ class Hub:
                 self.owner.persist()
             state='включены' if self.owner.s.get('simAlerts',True) else 'выключены'
             return self.owner.send(f'Уведомления симулятора {state}.\n/simalerts on · /simalerts off')
+        if cmd=='/simpre':
+            import paper
+            return self.owner.send(paper.summary(prematch=True))
         if cmd=='/simpast':
             import simlog
             return self.owner.send(simlog.past_report(local))
@@ -601,7 +604,7 @@ class Hub:
             import paper
             keys=[[dict(text=label,callback_data='simulation:'+command+':0') for label,command in group]
                   for group in [[('История','history'),('Открытые','live')],[('Неудачные','failed'),('Excel ↓','export')]]]
-            return self.owner.send(paper.summary()+'\n/simpast — итоги прошлых тестов\n/simalerts — уведомления',dict(inline_keyboard=keys))
+            return self.owner.send(paper.summary()+'\n/simpre — только прематч\n/simpast — итоги прошлых тестов\n/simalerts — уведомления',dict(inline_keyboard=keys))
         data=local('api/simulator')
         if not data['info']:
             return self.owner.send('Симулятор ещё не запускался.')
@@ -661,7 +664,7 @@ class Hub:
             link=self.site.issue(uid)
             return telegram(self.owner.token,'sendMessage',chat_id=uid,disable_web_page_preview=True,
                             text='Личный вход в Edgeflow на 5 минут. Открой ссылку на нужном устройстве. Никому её не пересылай.\n'+link)
-        if cmd in ('/sim','/simpast','/simhistory','/simlive','/simfailed','/simexport','/simalerts') or action.startswith('simulation:'):
+        if cmd in ('/sim','/simpre','/simpast','/simhistory','/simlive','/simfailed','/simexport','/simalerts') or action.startswith('simulation:'):
             if not admin:
                 return
             try:

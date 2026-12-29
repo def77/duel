@@ -147,3 +147,52 @@ class Comparison(unittest.TestCase):
         self.assertEqual(self.b['status'],'both')
         self.assertAlmostEqual(self.b['avg'],.52)
         self.assertEqual(self.b['profit'],-324)
+
+    def prematch(self,now=100):
+        run=paper.Run(self.root/paper.PREMATCH,now,paired=True,measure=True,prematch=True)
+        self.addCleanup(run.db.close)
+        return run
+
+    def test_prematch_isolation_and_restart(self):
+        self.assertIsNone(simlog.snapshot(prematch=True)['info'])
+        run=self.prematch()
+        live=dict(self.m,id='43',slug='live',live=True)
+        late=dict(self.m,id='44',slug='late',start=100)
+        run.tick(dict(self.data,items=[live,late,self.m]),100)
+        snap=simlog.snapshot(prematch=True,life=True)
+        self.assertEqual(len(snap['rows']),2)
+        self.assertEqual(len(snap['info']['lifetimes']),1)
+        self.assertEqual(snap['info']['lifetimes'][0]['stage'],0)
+        self.assertTrue(run.trades['duel:cs2-a-b']['protectPoly'])
+        self.m.update(stamp=102)
+        self.x.update(bookTime=102)
+        run.tick(self.data,102)
+        resumed=self.prematch(104)
+        self.assertEqual(resumed.info['start'],100)
+        self.assertEqual(self.b['status'],'book')
+        snap=simlog.snapshot(prematch=True)
+        for row in snap['rows']:
+            self.assertEqual(row['risk'],snap['info']['models'][row['order']]['risk'])
+            self.assertGreater(row['risk'],0)
+        self.m.update(stamp=105)
+        self.x.update(bookTime=105)
+        resumed.tick(self.data,105)
+        self.assertTrue(all(t['status']=='both' for t in resumed.trades.values()))
+        paper.publish(resumed,self.root)
+        self.assertIn('Только прематч',paper.summary(prematch=True))
+
+    def test_prematch_kickoff(self):
+        run=self.prematch()
+        self.m.update(start=104)
+        run.tick(self.data,100)
+        self.m.update(stamp=102)
+        self.x.update(bookTime=102)
+        run.tick(self.data,102)
+        self.m.update(stamp=104,live=True)
+        self.x.update(bookTime=104)
+        run.tick(self.data,104)
+        self.assertEqual(len(run.trades),2)
+        for t in run.trades.values():
+            self.assertEqual(t['status'],'exposed')
+            self.assertEqual(t['reason'],'kickoff')
+            self.assertGreater(paper.exposure(t),0)

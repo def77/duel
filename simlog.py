@@ -40,6 +40,8 @@ def view(t,now):
              f"исходный лимит {100*t['limit']:.2f} ¢ · худший расчёт ${t['worst']/100:+.2f}")
     if t.get('reason')=='odds':
         why='Коэффициент Duel снизился'
+    if t.get('reason')=='kickoff':
+        why='Начало матча · исполнение остановлено'
     if t.get('reason')=='end':
         why='Эксперимент завершился во время проверки'
     live=s in ('book','duel','exposed') or (pair and t['release']>now)
@@ -61,18 +63,23 @@ def view(t,now):
                 planB=t.get('planB',None if bought else t.get('hedge')))
 
 
-def snapshot(legacy=False,previous=False,life=False):
+def snapshot(legacy=False,previous=False,life=False,prematch=False):
     old=paper.ROOT/'week.sqlite3'
     pair=paper.ROOT/'comparison.sqlite3'
     current=paper.ROOT/paper.CURRENT
-    path=old if legacy else pair if previous else current if current.is_file() else pair if pair.is_file() else old
+    if prematch:
+        path=paper.ROOT/paper.PREMATCH
+    elif legacy or previous:
+        path=old if legacy else pair
+    else:
+        path=current if current.is_file() else pair if pair.is_file() else old
     if not path.is_file():
         return dict(rows=[],info=None)
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=2)) as db:
         db.execute('BEGIN')
         info=json.loads(db.execute('SELECT body FROM run WHERE id=1').fetchone()[0])
         trades=[json.loads(r[0]) for r in db.execute('SELECT body FROM attempts')]
-        if path==current and life:
+        if (path==current or prematch) and life:
             game='game' if any(r[1]=='game' for r in db.execute('PRAGMA table_info(lifetimes)')) else "'esports' AS game"
             cursor=db.execute(f'SELECT venue,stage,title,team,start,last,peak,status,{game} FROM lifetimes ORDER BY start DESC')
             names=[c[0] for c in cursor.description]
