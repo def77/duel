@@ -1,6 +1,7 @@
 'use strict'
 const $=id=>document.getElementById(id)
 const cash=n=>n==null?'—':'$'+(n/100).toFixed(2)
+const signed=n=>n==null?'—':(n<0?'−':n>0?'+':'')+cash(Math.abs(n))
 const date=t=>new Date(t*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'})
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c])
 let rows=[],filter='all',previous=''
@@ -13,15 +14,20 @@ function draw(info,pairs){
    points.push([r.checked,sum])
  }
  points.push([b,sum])
- $('profit').textContent=(sum?'+':'')+cash(sum)
+ $('profit').textContent=signed(sum)
+ $('profit').style.color=sum<0?'var(--red)':''
  $('from').textContent=date(a)
  $('to').textContent=date(info.last)
- let path='M0 125'
- for(const [t,n] of points)path+=' H'+(800*(t-a)/(b-a)).toFixed(2)+' V'+(125-118*n/Math.max(sum,1)).toFixed(2)
+ let low=0,high=0
+ for(const [,n] of points){low=Math.min(low,n);high=Math.max(high,n)}
+ const y=n=>(125-118*(n-low)/Math.max(high-low,1)).toFixed(2)
+ const color=sum<0?'var(--red)':'var(--green)'
+ let path='M0 '+y(0)
+ for(const [t,n] of points)path+=' H'+(800*(t-a)/(b-a)).toFixed(2)+' V'+y(n)
  $('chart').innerHTML=pairs.length?`<svg viewBox="0 0 800 130" preserveAspectRatio="none" role="img" aria-label="Накопленная прибыль пар">
- <defs><linearGradient id="shade" x2="0" y2="1"><stop stop-color="var(--green,#49e4b7)" stop-opacity=".35"/><stop offset="1" stop-color="var(--green,#49e4b7)" stop-opacity=".01"/></linearGradient></defs>
+ <defs><linearGradient id="shade" x2="0" y2="1"><stop stop-color="${color}" stop-opacity=".35"/><stop offset="1" stop-color="${color}" stop-opacity=".01"/></linearGradient></defs>
  <path d="M0 8H800 M0 47H800 M0 86H800 M0 125H800" stroke="var(--grid,#304050)" stroke-dasharray="4 6"/>
- <path d="${path} V130 H0 Z" fill="url(#shade)"/><path d="${path}" stroke="var(--green,#49e4b7)" stroke-width="2.5" fill="none" vector-effect="non-scaling-stroke"/></svg>`:'Пока нет пар, прошедших обе проверки'
+ <path d="${path} V${y(0)} H0 Z" fill="url(#shade)"/><path d="${path}" stroke="${color}" stroke-width="2.5" fill="none" vector-effect="non-scaling-stroke"/></svg>`:'Пока нет пар, прошедших обе проверки'
 }
 function render(){
  const q=$('search').value.toLowerCase().trim(),venue=$('venue').value
@@ -29,7 +35,7 @@ function render(){
   &&(filter==='all'||(filter==='pair'?r.status==='both':r[filter])))
  $('count').textContent=list.length
  const paired=list.filter(r=>r.status==='both')
- $('tradeStats').textContent='В выборке · пар '+paired.length+' · расчёт пар '+cash(paired.reduce((s,r)=>s+r.profit,0))+' · под риском '+cash(list.reduce((s,r)=>s+r.risk,0))
+ $('tradeStats').textContent='В выборке · пар '+paired.length+' · расчёт пар '+signed(paired.reduce((s,r)=>s+r.profit,0))+' · под риском '+cash(list.reduce((s,r)=>s+r.risk,0))
  const opened=new Set([...document.querySelectorAll('details[open]')].map(e=>e.dataset.id))
  $('list').innerHTML=list.map(r=>{
    const id=r.at+'-'+r.venue+'-'+r.title
@@ -46,8 +52,8 @@ function render(){
     <span>${date(r.at)}<small>${r.mode}</small></span><b>${esc(r.title)}</b>
     <span>${r.venue} · ${cash(r.exchange)}<small>${esc(r.a)}${r.avg==null?'':' · '+(r.avg*100).toFixed(2)+' ¢'}</small></span>
     <span>${cash(r.duel)}<small>${esc(r.b)} · ${r.duel==null?'сигнал ':''}×${r.duel==null?r.odds:r.final}</small></span>
-    <span class="${r.failed?'bad':r.status==='both'?'ok':''}">${r.label}<small>${r.risk?'Риск '+cash(r.risk):r.status==='both'?(r.active?'В работе':'Разблокировано'):''}</small></span>
-    <b>${r.profit==null?'—':'+'+cash(r.profit)}<small>Детали ⌄</small></b></summary>
+    <span class="${r.failed||r.profit<0?'bad':r.status==='both'?'ok':''}">${r.label}<small>${r.risk?'Риск '+cash(r.risk):r.status==='both'?(r.active?'В работе':'Разблокировано'):''}</small></span>
+    <b class="${r.profit<0?'bad':''}">${signed(r.profit)}<small>Детали ⌄</small></b></summary>
     <div class="more">${esc(details.join(' · '))}</div></details>`
  }).join('')||'<p>Нет записей по выбранным условиям</p>'
 }
@@ -61,6 +67,7 @@ $('tabs').onclick=e=>{
 const legacy=new URLSearchParams(location.search).get('legacy')==='1'
 const archive=!legacy&&new URLSearchParams(location.search).get('previous')==='1'
 let order='exchange',latest
+document.querySelector('[data-run='+(legacy?'legacy':archive?'previous':'current')+']').setAttribute('aria-current','page')
 if(legacy||archive)$('export').href+=legacy?'?legacy=1':'?previous=1'
 function show(data){
  const i=data.info
@@ -71,11 +78,12 @@ function show(data){
    $('models').innerHTML=Object.entries(models).map(([k,v])=>{
     const rate=v.rate==null?'—':v.rate.toFixed(1)+'%'
     const slip=v.slip==null?'—':v.slip.toFixed(3)+' ¢'
-    return `<button data-order="${k}" class="${k===order?'on':''}"><b>${k==='duel'?'Duel → Биржа':'Биржа → Duel'}</b> · +${cash(v.profit)}
-    <small>Пар ${v.pairs} · ${rate} завершённых попыток · без покрытия ${v.exposed}</small>
-    <small>Риск ${cash(v.risk)} · изменение цены ${slip} · без средств ${v.funds}</small></button>`
-   }).join('')+(archive?'<a href="/simulator">← К текущему тесту</a>':i.previous?'<a href="/simulator?previous=1">Прошлый парный тест ↗</a>':'')+(i.legacy?'<a href="/simulator?legacy=1">Первый эксперимент ↗</a>':'')
- }else if(legacy)$('models').innerHTML='<a href="/simulator">← К парному тесту</a>'
+    return `<button data-order="${k}" class="${k===order?'on':''}"><b>${k==='duel'?'Duel → Биржа':'Биржа → Duel'}</b> · <span class="${v.profit<0?'bad':''}">${signed(v.profit)}</span>
+    <small>Пар ${v.pairs} · ${rate} завершённых попыток · с риском ${v.exposed}</small>
+    <small>Риск ${cash(v.risk)} · изменение цены ${slip} · без средств ${v.funds}</small>
+    ${v.protected||v.partialHedges?'<small>Защитных выкупов '+v.protected+' · '+signed(v.protectionPnl)+' · частичных '+v.partialHedges+'</small>':''}</button>`
+   }).join('')
+ }else $('models').innerHTML=''
  rows=data.rows.filter(r=>!models||r.order===order)
  const pairs=rows.filter(r=>r.status==='both')
  draw(i,pairs)
@@ -93,7 +101,7 @@ async function refresh(){
   if(!res.ok)throw Error()
   const data=await res.json(),i=data.info
   $('dash').hidden=$('export').hidden=!i
-  if(!i){$('period').textContent='Симулятор ещё не запускался.';return}
+  if(!i){$('period').textContent=legacy||archive?'Архив этого теста не найден.':'Симулятор ещё не запускался.';return}
   $('period').textContent=date(i.start)+' — '+date(i.end)+' МСК · Срез '+date(i.last)
   $('state').classList.toggle('warn',i.stale)
   $('state').textContent=i.stale?'Нет свежих данных':i.done?'Завершён':'● Идёт проверка'

@@ -118,7 +118,43 @@ def initial(m,i,x,now):
     return result
 
 
-def reverse(t,m,now,ending):
+def protect_poly(t,m,x,now,free):
+    """Sweep a fresh Polymarket book once, only after simulated Duel acceptance."""
+    # The first order already reserved exchange cents. Other pending positions
+    # retain their own reservations, even across a restart.
+    budget=min(t['budget']*100-t['hedge'],t['exchange']+max(0,free))
+    if budget<=0 or not 0<=x['feeRate']<1:
+        return
+    left=t['size']
+    cost=quantity=0.
+    for p,n in sorted(x['asks']):
+        if not (0<p<1 and 0<n<math.inf):
+            continue
+        unit=p+x['feeRate']*p*(1-p)
+        take=min(left,n,max(0,budget/100-cost)/unit)
+        quantity+=take
+        cost+=unit*take
+        left-=take
+        if left<=1e-8 or take<n:
+            break
+    units=min(payout(quantity),payout(t['size']))
+    q=fill(m,t['side'],x,units/100,1)
+    if not q or q['exchange']>budget:
+        return
+    q['hedge']=t['hedge']
+    total=q['exchange']+t['hedge']
+    worst=min(payout(q['shares']),math.floor(t['hedge']*t['finalOdds']+1e-8))-total
+    if worst<=-t['hedge']:
+        return
+    t.update(q,bought=now,protection=True,worst=worst)
+    if units==payout(t['size']):
+        t.update(status='both',profit=worst,release=max(now,t['start'])+4*3600)
+    else:
+        # Keep both debits locked and report the residual downside separately.
+        t.update(status='exposed',reason='partial')
+
+
+def reverse(t,m,now,ending,free=0):
     """Same two timed phases as advance(), but the first debit belongs to Duel."""
     first=t['status']=='book'
     start=t['at'] if first else t['accepted']
@@ -156,6 +192,10 @@ def reverse(t,m,now,ending):
     t.update(checked=now,nextBook=x['bookTime'])
     fixed=dict(m,odds=[t['finalOdds']]*2)
     q=fill(fixed,i,x,t['size'],t['limit'])
+    if t.get('protectPoly') and t['venue']=='poly' and (
+            not q or q['exchange']>t['exchange'] or not eligible(dict(q,hedge=t['hedge']),t['finalOdds'])):
+        protect_poly(t,fixed,x,now,free)
+        return
     if not q:
         t.update(status='exposed',reason='depth')
         return
@@ -169,6 +209,8 @@ def reverse(t,m,now,ending):
 
 
 def exposure(t):
+    if t.get('reason')=='partial':
+        return max(0,-t['worst'])
     return t['hedge'] if t.get('order')=='duel' else t['exchange']
 
 
@@ -179,7 +221,10 @@ def metrics(rows,now):
     pending=sum(t['status'] in ('book','duel') for t in rows)
     slips=[100*(t['avg']-t['signalAvg']) for t in pairs if 'signalAvg' in t]
     closed=len(rows)-pending
-    return dict(count=len(rows),pending=pending,pairs=len(pairs),exposed=len(exposed),
+    return dict(protected=sum(bool(t.get('protection')) for t in pairs),
+                partialHedges=sum(t.get('reason')=='partial' for t in exposed),
+                protectionPnl=sum(t['profit'] for t in pairs if t.get('protection')),
+                count=len(rows),pending=pending,pairs=len(pairs),exposed=len(exposed),
                 funds=sum(t['status']=='funds' for t in rows),
                 rate=100*len(pairs)/closed if closed else None,
                 slip=sum(slips)/len(slips) if slips else None,
@@ -201,7 +246,8 @@ def compare_report(run):
         lines.extend(['',label,f"Сигналов {v['count']} · в проверке {v['pending']} · нет средств {v['funds']}",
                       f"Пар {v['pairs']} · {rate} завершённых попыток",
                       f"Расчёт пар ${v['profit']/100:+,.2f} · свободно ${v['free']/100:,.2f}",
-                      f"Без покрытия {v['exposed']} · риск ${v['risk']/100:,.2f}",
+                      f"Защитных выкупов {v['protected']} · итог ${v['protectionPnl']/100:+,.2f} · частичных {v['partialHedges']}",
+                      f"С открытым риском {v['exposed']} · риск ${v['risk']/100:,.2f}",
                       f"Если все непокрытые проиграют · ${(v['profit']-v['risk'])/100:+,.2f}",
                       f"Среднее изменение цены покупки · {slip}"])
     if run.measure:
@@ -224,9 +270,9 @@ def compare_report(run):
     return '\n'.join(lines)
 
 
-def advance(t,m,now,ending=False):
+def advance(t,m,now,ending=False,free=0):
     if t.get('order')=='duel':
-        return reverse(t,m,now,ending)
+        return reverse(t,m,now,ending,free)
     first=t['status']=='book'
     start=t['at'] if first else t['bought']
     if ending or now-start>WINDOW:
@@ -274,7 +320,7 @@ def available(trades,now):
         elif t['status'] in ('book','duel','both'):
             cash-=t['exchange']+t['hedge']
         elif t['status']=='exposed':
-            cash-=exposure(t)
+            cash-=t['exchange']+t['hedge'] if t.get('reason')=='partial' else exposure(t)
     return cash
 
 
@@ -366,7 +412,10 @@ class Run:
         for key,t in self.trades.items():
             if t['status'] in ('book','duel'):
                 status=t['status']
-                advance(t,matches.get((t['venue'],t['market'])),now,ending)
+                free=0
+                if status=='duel' and t.get('protectPoly'):
+                    free=available((r for r in self.trades.values() if r.get('order')=='duel'),now)
+                advance(t,matches.get((t['venue'],t['market'])),now,ending,free)
                 if t['status']!=status:
                     dirty.add(key)
         if not ending:
@@ -384,6 +433,8 @@ class Run:
                     if key in self.trades:
                         continue
                     t=initial(m,i,x,now)
+                    if self.measure and order=='duel' and venue=='poly':
+                        t['protectPoly']=True
                     if self.paired:
                         t.update(order=order,signalAvg=x.get('avg',t.get('avg',x['worstAsk'])))
                     if t['status']=='book':

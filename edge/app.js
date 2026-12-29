@@ -73,17 +73,19 @@ function freshness(r){
  const age=t=>seconds(now-t*1000)
  return '<div class="freshness"><span class="'+(confirmed(r)&&!r.archived?'green':'')+'">'+stateLabel(r)+'</span><span>'+venueName(r.venue)+' '+(r.transport||'')+' '+bookAge(r)+(r.x.sourceTime?' · Метка биржи '+age(r.x.sourceTime):'')+' · Duel '+age(r.stamp)+'</span></div>'
 }
-let dialogKey='',lastArchive=0,dialogRow,customAmount=false,bookPrice=null,through=false
+let dialogKey='',lastArchive=0,dialogRow,customAmount=false,bookPrice=null,through=false,bookSide=null,byShares=false,savedBudget=''
 
 // Size the selected direction against the current book, independent of scanner settings.
-function sizeOrder(r,amount,maker,price=null,cumulative=false){
+function sizeOrder(r,amount,maker,price=null,cumulative=false,quantity=null){
  const x=r.x, cap=+r.limit>0?+r.limit*r.odds:Infinity
  const fills=[]
  let shares=0,pm=0,fee=0,worstAsk=0
  if(maker){
   const bid=price??x.avg
-  if(bid>=x.bestAsk||!x.bids.some(([p])=>price===null||p===bid))return null
-  shares=Math.floor(Math.min(amount/(bid+1/r.odds),cap)*100+1e-9)/100
+  if(!(bid>0&&bid<x.bestAsk&&x.bestAsk<1)||!x.bids?.length||x.bids[0][0]>=x.bestAsk)return null
+  if(price!==null&&!x.bids.some(([p,n])=>p===bid&&n>0))return null
+  if(x.tick&&Math.abs(bid/x.tick-Math.round(bid/x.tick))>1e-7)return null
+  shares=Math.floor(Math.min(quantity??(amount/(bid+1/r.odds)),cap)*100+1e-9)/100
   pm=shares*bid
  }else{
   for(const [p,n] of x.asks){
@@ -103,11 +105,18 @@ function sizeOrder(r,amount,maker,price=null,cumulative=false){
  return {fills,shares,pm,fee,duel,total,avg,profit:shares-total,roi:100*(shares/total-1),
          bestAsk:x.bestAsk,worstAsk,slippage:worstAsk?avg-x.bestAsk:0}
 }
-function resizeOrder(r,amount,price=null,cumulative=false){
- const maker=r.x.role==='maker',sized=sizeOrder(r,amount,maker,price,cumulative)
+function resizeOrder(r,amount,price=null,cumulative=false,side=r.x.role,quantity=null){
+ const maker=side==='maker'
+ if(quantity!==null){
+  if(!maker||!(quantity>0))return null
+  amount=quantity*((price??r.x.avg)+1/r.odds)
+  if(amount>1000000)return null
+ }
+ const sized=sizeOrder(r,amount,maker,price,cumulative,quantity)
  if(!sized)return null
- const x={...r.x,...sized,state:null,since:null,verifiedUntil:null}
+ const x={...r.x,...sized,role:side,state:null,since:null,verifiedUntil:null}
  if(maker){
+  x.bid=x.bids[0][0]
   if(price!==null)x.queued=x.bids.reduce((sum,[p,n])=>sum+(p===price?n:0),0)
   const taker=sizeOrder(r,amount,false)
   x.takerRoi=taker?.roi;x.takerTotal=taker?.total
@@ -117,51 +126,80 @@ function resizeOrder(r,amount,price=null,cumulative=false){
   const limited=+r.limit>0&&+r.limit-x.duel<.01
   notice=(limited?'Лимит Duel':'Доступный объём в стакане')+' ограничивает сумму до '+cash(x.total)+'.'
  }
- return {...r,x,manual:amount,notice,price,cumulative}
+ return {...r,x,role:price===null?r.role:side,manual:amount,notice,price,cumulative}
 }
 let journalQuote
 function openCalculation(r){
  journalQuote=r
- dialogKey=r.key;dialogRow=r;customAmount=false;bookPrice=null;through=false
+ dialogKey=r.key;dialogRow=r;customAmount=false;bookPrice=null;through=false;bookSide=null;byShares=false
  const box=$('detail')
  box.classList.remove('amountInvalid')
  box.innerHTML=detail(r,true)
  if(r.x.feeRate!=null){
   box.firstElementChild.insertAdjacentHTML('beforeend',
-   '<div class="amountEdit"><label for="forkAmount">Сумма вилки</label><div class="amountBox"><span>$</span><input id="forkAmount" type="text" inputmode="decimal" autocomplete="off" maxlength="12" aria-describedby="amountMessage"></div><button type="button" id="amountReset">Сбросить</button></div>')
+   '<div class="amountEdit"><label for="forkAmount" id="amountLabel">Сумма вилки</label><button type="button" id="unitSwitch" hidden>По долям</button><div class="amountBox"><span id="amountUnit">$</span><input id="forkAmount" type="text" inputmode="decimal" autocomplete="off" maxlength="12" aria-describedby="amountMessage"></div><button type="button" id="amountReset">Сбросить</button></div>')
   box.firstElementChild.insertAdjacentHTML('afterend','<div id="amountMessage" role="status"></div>')
   const field=$('forkAmount')
   field.value=fmt(r.x.total)
   field.onfocus=()=>field.select()
-  field.oninput=()=>{customAmount=true;updateDetail(dialogRow)}
+  field.oninput=()=>{if(!byShares)customAmount=true;updateDetail(dialogRow)}
   field.onkeydown=e=>{if(e.key==='Enter')field.blur()}
-  $('amountReset').onclick=()=>{customAmount=false;bookPrice=null;through=false;field.blur();updateDetail(dialogRow)}
+  $('unitSwitch').hidden=r.x.role!=='maker'
+  $('unitSwitch').onclick=()=>{
+   if(!byShares){
+    savedBudget=field.value
+    field.value=journalQuote?fmt(journalQuote.x.shares):''
+    byShares=true
+   }else restoreBudget()
+   updateDetail(dialogRow)
+   field.focus();field.select()
+  }
+  $('amountReset').onclick=()=>{byShares=false;customAmount=false;bookSide=null;bookPrice=null;through=false;document.activeElement.blur();updateDetail(dialogRow)}
  }
  openDialog('detail')
+ const asks=box.querySelector('.takerBook .depthList')
+ if(asks)asks.scrollTop=asks.scrollHeight
+}
+function restoreBudget(){
+ if(byShares)$('forkAmount').value=savedBudget
+ byShares=false
 }
 function updateDetail(r){
  dialogRow=r
  const box=$('detail'),field=$('forkAmount')
  if(!field)return
+ const side=bookSide||r?.x.role||journalQuote?.x.role
+ const maker=side==='maker'
+ $('unitSwitch').hidden=!maker&&!byShares
+ $('unitSwitch').textContent=byShares?'По сумме':'По долям'
+ $('amountLabel').textContent=byShares?'Количество':'Сумма вилки'
+ $('amountUnit').textContent=byShares?'шт.':'$'
+ box.querySelector('.tiny').textContent='Расчёт · '+(maker?'Мейкер'+(!bookSide&&r?.role==='improve'?' +1 шаг':''):'Тейкер')
  let message='',shown=r
  if(!r)message='Котировка временно недоступна. Ждём обновления.'
- else if(customAmount||bookPrice!==null){
+ else if(customAmount||byShares||bookPrice!==null){
   const raw=field.value.trim().replace(',','.'),amount=Number(raw)
-  if(!/^\d+([.]\d{0,2})?$/.test(raw)||amount<1||amount>1000000)
-   message='Введите от $1 до $1 000 000, до двух знаков после запятой.'
+  if(!/^\d+([.]\d{0,2})?$/.test(raw)||(byShares?amount<=0:amount<1||amount>1000000))
+   message=byShares?'Введите количество долей с точностью до сотых.':'Введите от $1 до $1 000 000, до двух знаков после запятой.'
   else{
-   shown=resizeOrder(r,amount,bookPrice,through)
+   shown=resizeOrder(r,amount,bookPrice,through,side,byShares?amount:null)
    if(!shown){
-    const levels=r.x.role==='maker'?r.x.bids:r.x.asks
+    const levels=maker?r.x.bids:r.x.asks
     const available=levels.some(([p])=>through?p<=bookPrice:p===bookPrice)
-    message=bookPrice!==null&&!available?'По выбранной цене нет заявок. Выберите другой уровень.':'Суммы или доступного объёма недостаточно для минимальной заявки.'
+    if(byShares&&amount*((bookPrice??r.x.avg)+1/r.odds)>1000000)message='Сумма вилки превышает $1 000 000.'
+    else if(bookPrice!==null&&!available)message='По выбранной цене нет заявок. Выберите другой уровень.'
+    else if(maker&&r.x.bids[0]?.[0]>=r.x.bestAsk)message='Цены пересеклись. Ждём обновления стакана.'
+    else message='Суммы или доступного объёма недостаточно для минимальной заявки.'
    }
   }
  }else if(document.activeElement!==field)field.value=fmt(r.x.total)
  field.setAttribute('aria-invalid',String(!!message&&!!r&&shown!==null))
  $('amountMessage').textContent=message
  box.classList.toggle('amountInvalid',!!message)
- const scroll=box.scrollTop,depthScroll=box.querySelector('.depthList')?.scrollTop||0
+ const scroll=box.scrollTop
+ const asks=box.querySelector('.takerBook .depthList')
+ const offset=asks?asks.scrollHeight-asks.clientHeight-asks.scrollTop:0
+ const bidScroll=box.querySelector('.makerBook .depthList')?.scrollTop||0
  const focused=document.activeElement?.dataset
  const params=box.querySelector('.params')
  if(message){
@@ -174,40 +212,53 @@ function updateDetail(r){
   for(const cls of ['.summary','.params'])box.querySelector(cls).replaceWith(fragment.content.querySelector(cls))
  }
  journalQuote=message?null:shown
- const list=box.querySelector('.depthList')
- if(list)list.scrollTop=depthScroll
+ const sells=box.querySelector('.takerBook .depthList'),buys=box.querySelector('.makerBook .depthList')
+ if(sells)sells.scrollTop=sells.scrollHeight-sells.clientHeight-offset
+ if(buys)buys.scrollTop=bidScroll
  if(focused?.price)box.querySelector('[data-price="'+focused.price+'"]')?.focus({preventScroll:true})
  if(focused?.priceMode)box.querySelector('[data-price-mode="'+focused.priceMode+'"]')?.focus({preventScroll:true})
  box.scrollTop=scroll
 }
 function depthPanel(r,unavailable=false){
- const maker=r.x.role==='maker',levels=(maker?r.x.bids:r.x.asks)||[]
- const max=Math.max(...levels.map(a=>a[1]),1)
- const enabled=r.x.feeRate!=null
+ const x=r.x,asks=x.asks||[],bids=x.bids||[]
+ const maker=(bookSide||x.role)==='maker',enabled=x.feeRate!=null
  const selected=bookPrice!==null&&enabled
+ const queued=maker&&selected?bids.find(([price])=>price===bookPrice)?.[1]:0
+ const copySize=queued>=.01?'<button type="button" data-queue="'+queued+'" title="Подставить число долей из очереди">Подставить '+fmt(queued)+' долей</button>':''
  const controls=selected?'<div class="priceModes flex">'+
-  '<button data-price-mode="exact" aria-pressed="'+!through+'">'+(maker?'Заявка по ':'Только ')+cent(bookPrice)+'</button>'+
-  (maker?'':'<button data-price-mode="through" aria-pressed="'+through+'">До '+cent(bookPrice)+'</button>')+
+  (maker?'<strong>Лимит '+cent(bookPrice)+'</strong>'+copySize:
+   '<button data-price-mode="exact" aria-pressed="'+!through+'">Только '+cent(bookPrice)+'</button>'+
+   '<button data-price-mode="through" aria-pressed="'+through+'">До '+cent(bookPrice)+'</button>')+
   '<button data-price-mode="auto">Авто</button></div>':''
- const hint=!enabled?'Цена и количество долей':!selected?'Нажмите на цену для пересчёта вилки.':maker?'Объём на уровне показывает очередь заявок.':through?'Покупка от лучшей цены до выбранной включительно.':'Расчёт только по выбранной цене. При исполнении возможна цена лучше.'
- const preview=selected&&!unavailable?'<div class="depthResult flex between"><span>'+cent(r.x.avg)+' × '+fmt(r.x.shares)+' долей</span><b class="'+(r.x.profit>0?'green':'red')+'">'+pct(r.x.roi)+' · '+(r.x.profit<0?'−':'+')+cash(Math.abs(r.x.profit))+'</b></div>':''
- let allocation=r.x.fills
- if(!allocation&&!unavailable&&!maker){
-  let remaining=r.x.shares
-  allocation=levels.map(([p,n])=>{const used=Math.min(n,remaining);remaining-=used;return [p,used]})
+ const hint=!enabled?'Снимок без пересчёта':maker?'В очереди — заявки других покупателей. Расчёт при полном исполнении.':
+  !selected?'Нажмите на цену сверху для покупки сразу или снизу для расчёта лимитной заявки.':
+  through?'Покупка от лучшей цены до выбранной включительно.':'Расчёт по одной цене. На бирже возможно исполнение дешевле.'
+ const preview=selected&&!unavailable?'<div class="depthResult flex between"><span>'+cent(x.avg)+' × '+fmt(x.shares)+' долей</span><b class="'+(x.profit>0?'green':'red')+'">'+pct(x.roi)+' · '+(x.profit<0?'−':'+')+cash(Math.abs(x.profit))+'</b></div>':''
+ let remaining=x.shares
+ const fills=new Map(maker||unavailable?[]:x.fills||asks.map(([p,n])=>{
+  const used=Math.min(n,remaining);remaining-=used;return [p,used]
+ }))
+ function side(levels,isBid){
+  const max=Math.max(...levels.map(a=>a[1]),1)
+  const kind=isBid?'maker':'taker'
+  const title=isBid?'Мейкер':'Тейкер'
+  const rows=levels.map(([v,n])=>{
+   const pressed=selected&&bookSide===kind&&bookPrice===v
+   const used=isBid?(maker&&!unavailable&&Math.abs(v-x.avg)<1e-9?x.shares:0):fills.get(v)||0
+   return '<button type="button" class="depth'+(used?' used':'')+'" data-side="'+kind+'" '+(enabled?'data-price="'+v+'"':'disabled')+
+    ' aria-label="'+title+' · '+cent(v)+' · '+fmt(n)+(isBid?' в очереди':' доступно')+'" aria-pressed="'+pressed+'" style="--n:'+n/max*100+'%"><span>'+cent(v)+'</span><b>'+fmt(n)+'</b><span class="fillQty">'+(used?fmt(used):'—')+'</span></button>'
+  })
+  if(!isBid)rows.reverse()
+  const labels='<div class="depthLabels"><strong>'+title+'</strong><span>'+(isBid?'В очереди':'Доступно')+'</span><span>'+(isBid?'Моя заявка':'К покупке')+'</span></div>'
+  return '<section class="'+kind+'Book">'+labels+'<div class="depthList">'+(rows.join('')||'<small>Нет заявок</small>')+'</div></section>'
  }
- const fills=new Map(unavailable?[]:allocation||[])
- const split=!maker&&enabled
- const rows=levels.map(([v,n])=>{
-  const used=fills.get(v)||0
-  return '<button type="button" class="depth'+(used?' used':'')+'" '+(enabled?'data-price="'+Number(v)+'"':'disabled')+' aria-pressed="'+(bookPrice===v)+'" style="--n:'+n/max*100+'%"><span>'+cent(v)+'</span><b>'+fmt(n)+'</b>'+(split?'<span class="fillQty">'+(used?fmt(used):'—')+'</span>':'')+'</button>'
- }).join('')
- return '<h2>Стакан · '+(maker?'покупки':'продажи')+'</h2>'+controls+'<p>'+hint+'</p>'+preview+
-  '<div class="orderDepth'+(split?' splitDepth':'')+'"><div class="depthLabels"><span>Цена</span><span>'+(maker?'В очереди':'Доступно')+'</span>'+(split?'<span>К покупке</span>':'')+'</div><div class="depthList">'+rows+'</div></div>'
+ const spread=asks.length&&bids.length?cent(asks[0][0]-bids[0][0]):'—'
+ return '<h2>Стакан</h2>'+controls+'<p>'+hint+'</p>'+preview+
+  '<div class="orderDepth splitDepth">'+side(asks,false)+'<div class="spread">Спред '+spread+'</div>'+side(bids,true)+'</div>'
 }
 function detail(r,expanded=false,bodyOnly=false){
  const x=r.x,maker=x.role==='maker',color=x.roi>0?'green':'red'
- const warning=maker?'При полном исполнении заявки. Цена на Duel может измениться.':'Объём ограничен стаканом. Сверьте правила расчёта на обеих площадках.'
+ const warning=maker?'Расчёт при полном исполнении заявки. Цена на Duel может измениться.':'Объём ограничен стаканом. Сверьте правила расчёта на обеих площадках.'
  const header='<div class="flex between"><span class="tiny">Расчёт · '+role(r)+(r.role==='improve'?' +1 шаг':'')+'</span><button class="'+(expanded?'close':'plain')+'" '+(expanded?'':'data-expand')+' title="'+(expanded?'Закрыть':'Развернуть')+'">'+icon(expanded?'x':'expand')+'</button></div>'
  return (bodyOnly?'':header)+
  '<div class="summary"><div class="hero"><h3>'+esc(rowName(r))+'</h3><p>'+esc(codes[r.code]||r.code)+'　/　'+esc(r.format)+'　/　'+(r.live?'Лайв':date(r.start)+' в '+time(r.start)+' МСК')+'</p></div>'+
@@ -378,11 +429,24 @@ document.addEventListener('click',e=>{
   $('forkAmount')?.select()
   return
  }
+ if(d.queue!=null&&dialogRow&&bookSide==='maker'){
+  const field=$('forkAmount')
+  if(!byShares)savedBudget=field.value
+  byShares=true
+  field.value=fmt(+d.queue)
+  updateDetail(dialogRow)
+  return
+ }
  if(d.price!=null||d.priceMode){
   if(!dialogRow)return
-  if(d.price!=null)bookPrice=+d.price===bookPrice?null:+d.price
-  if(d.priceMode==='auto')bookPrice=null
-  through=bookPrice!==null&&(d.priceMode?d.priceMode==='through':through)
+  if(d.price!=null){
+   const unset=bookSide===d.side&&bookPrice===+d.price
+   bookPrice=unset?null:+d.price
+   bookSide=unset?null:d.side
+  }
+  if(d.priceMode==='auto'){bookPrice=null;bookSide=null}
+  if(bookSide!=='maker')restoreBudget()
+  through=bookSide==='taker'&&(d.priceMode?d.priceMode==='through':through)
   updateDetail(dialogRow)
   return
  }

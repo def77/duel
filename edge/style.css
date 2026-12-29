@@ -96,3 +96,34 @@ button.editTotal{justify-content:space-between}
 #feedStatus b{color:var(--ink);font-size:13px;margin-right:12px}
 #feedStatus small{display:block;font-size:11px;margin-top:7px;line-height:1.55}
 .team .life [data-book-age]{white-space:nowrap;font-weight:500}
+
+/* Best ask and best bid face each other across the spread. */
+#unitSwitch[hidden]{display:none}
+#unitSwitch{height:34px;padding:0 10px;font-size:12px;color:var(--a)}
+#detail .takerBook{--book-color:var(--pink)}
+#detail .makerBook{--book-color:var(--green,#49e4b7)}
+#detail .depthList{max-height:144px;scrollbar-width:thin;scrollbar-color:var(--mute) transparent}
+#detail .depthList:has(>small){padding:8px 11px}
+#detail .depthLabels{padding:6px 11px;font-size:12px}
+#detail .depthLabels strong,#detail .depth>:first-child,#detail .used .fillQty{color:var(--book-color)}
+#detail .orderDepth button.depth{
+ margin:2px 0;padding:4px 10px;font-size:12px;height:34px;border-radius:6px;
+ background:linear-gradient(to right,color-mix(in srgb,var(--book-color) 17%,transparent) var(--n),transparent var(--n)),var(--surface,#19232f)
+}
+#detail .orderDepth button.depth:is(:hover,[aria-pressed=true]){
+ color:var(--ink);border-color:var(--book-color)
+}
+#detail .orderDepth button.depth[aria-pressed=true]{box-shadow:inset 3px 0 var(--book-color)}
+#detail .orderDepth .depth:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+#detail .spread{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--mute);margin:10px 0 4px}
+#detail .spread:before,#detail .spread:after{content:'';flex:1;border-top:var(--line)}
+#detail .priceModes strong{font-size:13px;color:var(--green,#49e4b7)}
+#detail .orderDepth{--cols:.9fr 1.1fr 1fr}
+@media(max-width:720px){
+ #detail .depthList{max-height:168px}
+ #detail .orderDepth button.depth{height:40px;padding-inline:6px}
+ #detail .depthLabels{padding-inline:6px;font-size:11px}
+ #detail .amountEdit:has(#unitSwitch:not([hidden])){flex-wrap:wrap}
+ #detail .amountEdit:has(#unitSwitch:not([hidden])) .amountBox{min-width:100px}
+ #detail .amountEdit:has(#unitSwitch:not([hidden])) #amountLabel{flex:1 0 50%}
+}

@@ -69,3 +69,38 @@ console.log(JSON.stringify([exact,through,limit,gone,maker]))
         self.assertAlmostEqual(maker['x']['avg'],.79)
         self.assertEqual(maker['x']['queued'],70)
         self.assertEqual(maker['x']['fee'],0)
+
+    def test_change_side_and_size_by_shares(self):
+        source=Path(__file__).with_name('edge').joinpath('app.js').read_text()
+        functions=source[source.index('function sizeOrder'):source.index('function openCalculation')]
+        code=functions+"""
+const cash=n=>n.toFixed(2)
+const r={odds:1.88,venue:'poly',role:'taker',x:{role:'taker',feeRate:.05,minimum:5,bestAsk:.46,
+  asks:[[.46,10],[.47,500]],bids:[[.45,160.17],[.44,15]],state:'confirmed',tick:.01}}
+const bid=resizeOrder(r,1000,.44,false,'maker',200)
+const ask=resizeOrder(bid,1000,.46,false,'taker')
+const capped=resizeOrder({...r,limit:10},1000,.45,false,'maker',200)
+const rejected=[
+ resizeOrder(r,1000,.45,false,'maker',4.99),
+ resizeOrder(r,1000,.45,false,'maker',2000000),
+ resizeOrder({...r,x:{...r.x,bids:[]}},1000,.45,false,'maker'),
+ resizeOrder({...r,x:{...r.x,bestAsk:.45}},1000,.45,false,'maker'),
+ resizeOrder({...r,venue:'predict',x:{...r.x,minimum:0}},1000,.45,false,'maker',2)]
+console.log(JSON.stringify([bid,ask,capped,rejected]))
+"""
+        bid,ask,capped,rejected=json.loads(subprocess.check_output(['node','-e',code],text=True))
+        x=bid['x']
+        self.assertEqual((x['role'],x['queued'],x['shares'],x['fee'],x['bid']),('maker',15,200,0,.45))
+        self.assertAlmostEqual(x['profit'],200-88-200/1.88)
+        self.assertIsNone(x['state'])
+        self.assertEqual(ask['x']['role'],'taker')
+        self.assertAlmostEqual(ask['x']['fee'],.05*.46*.54*10)
+        self.assertAlmostEqual(capped['x']['duel'],10)
+        self.assertEqual(rejected,[None]*5)
+
+    def test_book_merges_identical_prices(self):
+        book=dict(asks=[dict(price=.46,size=30)],bids=[dict(price=.45,size=n) for n in (10,15)],
+                  tick_size='.01',timestamp=time.time()*1000,min_order_size=5)
+        x=price_books(dict(rate=.05),[book],[2,2],100,0,None,'taker')[0]
+        self.assertEqual(x['bids'],[(.45,25)])
+        self.assertEqual(x['tick'],.01)

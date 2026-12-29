@@ -61,3 +61,8 @@ header .brand{width:100%}header .nav{padding-bottom:7px}
 .episode{border-top:1px solid var(--line);margin-top:12px;padding-top:12px;display:flex;justify-content:space-between;gap:12px;font-size:13px;overflow-wrap:anywhere}
 .episode div+div{text-align:right;flex-shrink:0}.episode small{display:block;color:var(--muted);margin-top:6px}
 @media(max-width:600px){.lifespan{padding:14px}.lifespan h2{width:100%}.lifespan .push{margin:0}.episode{display:block}.episode div+div{text-align:left;margin-top:8px}}
+
+#runs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+#runs a{color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:9px;padding:10px 14px;text-decoration:none}
+#runs a:hover,#runs a[aria-current]{color:var(--accent);border-color:currentColor}
+#tabs{flex-wrap:wrap;max-width:100%}

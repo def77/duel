@@ -169,11 +169,15 @@ def price_books(row,books,odds,budget,threshold,limit,role):
             continue
         x=quote(b,odds[1-i],budget,row['rate'],threshold,limit,role)
         if x:
-            x.update(feeRate=row['rate'],minimum=float(b['min_order_size']))
+            x.update(feeRate=row['rate'],minimum=float(b['min_order_size']),tick=float(b.get('tick_size') or 0))
             for side in ('bids','asks'):
-                levels=[(float(a['price']),float(a['size'])) for a in b[side] if float(a['size'])>0]
-                # The modal can size beyond the first visible levels.
-                x[side]=sorted(levels) if side=='asks' else sorted(levels,reverse=True)[:14]
+                levels={}
+                for a in b[side]:
+                    p,n=float(a['price']),float(a['size'])
+                    if 0<p<1 and 0<n<math.inf:
+                        levels[p]=levels.get(p,0)+n
+                # One selectable row per price, including partial updates at the same price.
+                x[side]=sorted(levels.items()) if side=='asks' else sorted(levels.items(),reverse=True)[:14]
         results.append(x)
     return results
 

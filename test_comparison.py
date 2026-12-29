@@ -95,3 +95,55 @@ class Comparison(unittest.TestCase):
         self.run1.tick(self.data,102)
         self.assertEqual(self.b['status'],'price')
         self.assertEqual(paper.available([self.b],102),paper.BANK)
+
+    def test_protected_rise(self):
+        current=paper.Run(self.root/paper.CURRENT,100,paired=True,measure=True)
+        self.addCleanup(current.db.close)
+        current.tick(self.data,100)
+        t=current.trades['duel:cs2-a-b']
+        self.assertTrue(t['protectPoly'])
+        self.assertNotIn('protectPoly',self.b)
+        self.buy()
+        current.tick(self.data,102)
+        self.m.update(stamp=105,odds=[1.9,1.3])
+        self.x.update(bookTime=105,asks=[[.55,100]])
+        current.tick(self.data,105)
+        self.assertEqual((t['status'],t['hedge'],t['exchange'],t['profit']),('both',5000,5624,-624))
+        self.assertEqual(paper.available([t],105),paper.BANK-10624)
+        self.assertEqual(paper.available([t],t['release']+1),paper.BANK-624)
+        self.assertEqual(simlog.snapshot(life=True)['info']['models']['duel']['protected'],1)
+        report=simlog.past_report(lambda path:simlog.snapshot(previous='previous' in path,legacy='legacy' in path))
+        self.assertIn('Прошлый парный тест',report)
+        self.assertIn('Первый эксперимент · нет архива',report)
+
+    def test_partial_protection(self):
+        self.b['protectPoly']=True
+        self.buy()
+        self.x.update(bookTime=105,asks=[[.55,40]])
+        self.run1.tick(self.data,105)
+        self.assertEqual(self.b['reason'],'partial')
+        self.assertEqual(paper.exposure(self.b),3250)
+        self.assertEqual(paper.available([self.b],105),paper.BANK-7250)
+        self.assertEqual(simlog.snapshot()['info']['models']['duel']['risk'],3250)
+
+    def test_protection_budget(self):
+        self.b['protectPoly']=True
+        self.buy()
+        self.b.update(size=1000,hedge=50000,exchange=46238,budget=1000)
+        self.x.update(bookTime=105,asks=[[.6,1000]])
+        self.run1.tick(self.data,105)
+        self.assertEqual(self.b['reason'],'partial')
+        self.assertLessEqual(self.b['exchange'],50000)
+        self.assertLess(paper.exposure(self.b),50000)
+
+    def test_protection_waits_for_executable_book(self):
+        self.b['protectPoly']=True
+        self.buy()
+        self.x.update(bookTime=105,asks=[[.45,2]])
+        self.run1.tick(self.data,105)
+        self.assertEqual(self.b['status'],'duel')
+        self.x.update(bookTime=106,asks=[[.55,70],[.45,30]])
+        self.run1.tick(self.data,106)
+        self.assertEqual(self.b['status'],'both')
+        self.assertAlmostEqual(self.b['avg'],.52)
+        self.assertEqual(self.b['profit'],-324)

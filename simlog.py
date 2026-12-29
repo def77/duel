@@ -25,7 +25,7 @@ def view(t,now):
     pair=s=='both'
     reverse=t.get('order')=='duel'
     pending=s in ('duel','exposed')
-    bought=pair or (pending and not reverse)
+    bought=pair or t.get('reason')=='partial' or (pending and not reverse)
     label=LABELS[s]
     if reverse:
         label={'book':'Проверка Duel','duel':'Ожидание биржи','exposed':'Только Duel'}.get(s,label)
@@ -34,6 +34,10 @@ def view(t,now):
         why='Нет свежей линии или стакана'
     if reverse and s=='exposed':
         why=WHY.get(t.get('reason'),'Стакан не обновился после ставки Duel')
+    if t.get('protection'):
+        label='Защитный выкуп' if pair else 'Частичное покрытие'
+        why=(f"Polymarket · куплено {t['shares']:.2f} из {t['size']:.2f} долей · "
+             f"исходный лимит {100*t['limit']:.2f} ¢ · худший расчёт ${t['worst']/100:+.2f}")
     if t.get('reason')=='odds':
         why='Коэффициент Duel снизился'
     if t.get('reason')=='end':
@@ -42,7 +46,7 @@ def view(t,now):
     failed=s not in ('book','duel','both')
     a=t['exchange'] if bought else None
     b=t['hedge'] if pair or (pending and reverse) else None
-    return dict(game=t.get('game','esports'),at=t['at'],start=t['start'],title=t['title'],mode='Лайв' if t['live'] else 'Прематч',
+    return dict(protection=bool(t.get('protection')),game=t.get('game','esports'),at=t['at'],start=t['start'],title=t['title'],mode='Лайв' if t['live'] else 'Прематч',
                 order=t.get('order','legacy'),sequence='Duel → Биржа' if reverse else 'Биржа → Duel',
                 slip=100*(t['avg']-t['signalAvg']) if bought and 'signalAvg' in t else None,
                 accepted=t.get('accepted'),status=s,label=label,why=why,active=live,failed=failed,
@@ -127,3 +131,39 @@ def export(rows):
                 content=ET.tostring(sheet,encoding='utf-8',xml_declaration=True)
             dst.writestr(path,content)
     return output.getvalue()
+
+
+def past_report(fetch):
+    """Use read-only snapshots, including when called by the isolated Telegram service."""
+    lines=[]
+    for title,query in [('Прошлый парный тест','previous'),('Первый эксперимент','legacy')]:
+        try:
+            data=fetch('api/simulator?'+query+'=1')
+        except (OSError,ValueError,sqlite3.Error,TypeError,KeyError):
+            lines.append(title+' · не удалось прочитать архив')
+            continue
+        info=data.get('info')
+        if not info:
+            lines.append(title+' · нет архива')
+            continue
+        state='завершён' if info['done'] else 'нет обновлений' if info['stale'] else 'идёт'
+        lines.extend([title+' · '+state,
+                      f"{paper.clock(info['start'])} → {paper.clock(info['last'])} МСК",
+                      f"Опросов {info['polls']} · ошибок {info['errors']} · неполных {info['partial']}"])
+        for order,label in ([('exchange','Биржа → Duel'),('duel','Duel → Биржа')]
+                            if query=='previous' else [('legacy','Биржа → Duel')]):
+            rows=[r for r in data['rows'] if query=='legacy' or r['order']==order]
+            pairs=[r for r in rows if r['status']=='both']
+            volume=sum(r['total'] for r in pairs)
+            profit=sum(r['profit'] for r in pairs)
+            risk=sum(r['risk'] for r in rows)
+            roi=f'{100*profit/volume:+.2f}%' if volume else '—'
+            lines.extend([label+f" · пар {len(pairs)} из {len(rows)} попыток",
+                          f"Оборот пар ${volume/100:,.2f} · ROI {roi} · расчёт ${profit/100:+,.2f}",
+                          f"С риском {sum(r['risk']>0 for r in rows)} · ${risk/100:,.2f} · худший итог ${(profit-risk)/100:+,.2f}"])
+        lines.append('')
+    return '\n'.join(lines+['Виртуальные расчёты. Модели сравниваются отдельно.'])
+
+
+if __name__=='__main__':
+    print(past_report(lambda path:snapshot(legacy='legacy=1' in path,previous='previous=1' in path)))
