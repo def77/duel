@@ -19,7 +19,7 @@ from subscriptions import Access, PLANS, date, describe
 
 VENUES = {'poly':('Polymarket','https://polymarket.com/event/'),
           'predict':('Predict.fun','https://predict.fun/market/')}
-HELP = ('Edgeflow · /settings — фильтры\n'
+HELP = ('Edgeflow · /site — вход на сайт через Telegram\n/settings — фильтры\n'
         '/now — текущие вилки\n/journal — журнал и расчёт исходов\n'
         '/budget 100 — бюджет в $\n/roi 0,5 — порог в процентах\n'
         '/pause — пауза уведомлений\n/resume — включить\n/status — состояние')
@@ -521,6 +521,9 @@ def send_export(bot):
 
 
 class Hub:
+    games=GAMES
+    site=None
+
     def __init__(self,config,root):
         self.config=config
         self.owner=Bot(config,root/'settings.json')
@@ -651,6 +654,10 @@ class Hub:
         text=msg.get('text','').strip() if not cb else ''
         cmd,_,arg=text.partition(' ')
         action=cb.get('data','') if cb else ''
+        if self.site and (cmd=='/site' or (cmd=='/start' and arg=='site')) and (admin or self.access.active(uid)):
+            link=self.site.issue(uid)
+            return telegram(self.owner.token,'sendMessage',chat_id=uid,disable_web_page_preview=True,
+                            text='Личный вход в Edgeflow на 5 минут. Открой ссылку на нужном устройстве. Никому её не пересылай.\n'+link)
         if cmd in ('/sim','/simhistory','/simlive','/simfailed','/simexport','/simalerts') or action.startswith('simulation:'):
             if not admin:
                 return
@@ -676,9 +683,9 @@ class Hub:
             if cmd=='/start' and re.fullmatch(r'join_[A-Za-z0-9_-]{32}',arg) and self.access.redeem(uid,name,arg[5:]):
                 bot=self.member(uid)
                 bot.send('Доступ активирован · '+describe(self.access.users[str(uid)])+
-                         '\nЖурнал и настройки личные. /help — команды.')
+                         '\nЖурнал и настройки личные. /help — команды.'+('\n/site — войти на сайт' if self.site else ''))
                 bot.settings()
-            elif cmd in ('/start','/access') or str(uid) in self.access.users:
+            elif cmd in ('/start','/access','/site') or str(uid) in self.access.users:
                 user=self.access.users.get(str(uid))
                 status=describe(user) if user else 'Нужно приглашение администратора.'
                 telegram(self.owner.token,'sendMessage',chat_id=uid,text=status+'\nЕсли ссылка не сработала, запроси новую.')
@@ -746,4 +753,8 @@ class Hub:
 
 if __name__=='__main__':
     config=json.loads((Path(os.environ['CREDENTIALS_DIRECTORY'])/'telegram.json').read_text())
-    Hub(config,Path(os.environ['STATE_DIRECTORY'])).run()
+    hub=Hub(config,Path(os.environ['STATE_DIRECTORY']))
+    if os.environ.get('EDGEFLOW_SITE'):
+        import web_access
+        hub.site=web_access.start(hub,os.environ['EDGEFLOW_SITE'],os.environ['EDGEFLOW_BOT_NAME'])
+    hub.run()

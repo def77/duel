@@ -13,8 +13,12 @@ function game(k){
  return '<span class="game" style="color:'+c+';background:'+c+'19">'+(paths[k]?'<svg width="20" height="20" viewBox="0 0 24 24"><path d="'+paths[k]+'" fill="currentColor"/></svg>':esc(k.toUpperCase().slice(0,3)))+'</span>'
 }
 const names={scan:'Сканер вилок',history:'История',alerts:'Сигналы'}
-const getSaved=(k,d)=>{try{return JSON.parse(localStorage.getItem('edge-'+k))??d}catch{return d}}
-function save(k,v){try{localStorage.setItem('edge-'+k,JSON.stringify(v))}catch{$('notice').textContent='Браузер не смог сохранить историю.'}}
+const account=window.edgeAccount
+const prefix=account&&!account.admin?'user-'+account.uid+'-':''
+const getSaved=(k,d)=>{try{return account?.settings[k]??JSON.parse(localStorage.getItem(prefix+'edge-'+k))??d}catch{return d}}
+function save(k,v){
+ if(account&&k!=='history')window.saveSetting(k,v)
+ try{localStorage.setItem(prefix+'edge-'+k,JSON.stringify(v))}catch{$('notice').textContent='Браузер не смог сохранить историю.'}}
 let prefs=getSaved('prefs',{bank:100,threshold:0,minSize:0,limit:''})
 let archive=getSaved('history',[]),current=[],visible=[],last=null,selected='',tab='scan',mode='all',sort='roi',dir=-1
 let paused=false,busy=false,next=0,generation=0,previous=new Set(),sound=false,ctx,failed=false
@@ -360,7 +364,7 @@ document.addEventListener('click',e=>{
    a:venueName(r.venue),b:'Duel',sa:Math.round((x.pm+x.fee)*100),sb:Math.round(x.duel*100),
    oa:Math.round(x.shares/(x.pm+x.fee)*1e6),ob:Math.round(r.odds*1e6),
    memo:role(r)+' · '+r.pm+' / '+r.du+' · комиссия '+cash(x.fee)+' включена'}
-  sessionStorage.setItem('edge-draft',JSON.stringify(draft))
+  sessionStorage.setItem(prefix+'edge-draft',JSON.stringify(draft))
   location.href='/journal?new'
   return
  }
@@ -430,7 +434,8 @@ $('venue').onchange=()=>{save('venueMode',$('venue').value)
   history.replaceState(null,'',url)
  }
  reset()}
-$('game').onchange=reset
+if(account)$('game').value=getSaved('game','all')
+$('game').onchange=()=>{if(account)save('game',$('game').value);reset()}
 $('refresh').onclick=scan
 $('toggle').onclick=()=>{paused=!paused;labels();if(!paused)scan()}
 $('interval').onchange=()=>next=Date.now()+Number($('interval').value)*1000

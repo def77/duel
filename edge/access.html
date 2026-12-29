@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Доступ · Edgeflow</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#090e14;color:#ebf1f8;font:15px/1.5 system-ui,sans-serif}
+main{width:min(800px,92%);margin:6vh auto}header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{margin-bottom:34px}strong{font-size:23px;letter-spacing:-1px;margin-right:auto}
+em{color:#49e4b7;font-weight:1000;margin-right:8px}section{border:1px solid #263441;border-radius:16px;background:#121a23;padding:clamp(16px,4vw,30px);margin-bottom:16px}
+h1,h2{margin:0 0 8px;letter-spacing:-.6px}h2{font-size:20px}p,small{color:#9baec3}small{display:block;font-size:13px}
+button,input,select,a{font:inherit;color:inherit;border:1px solid #344354;background:#17222e;border-radius:9px;padding:10px 14px;text-decoration:none;max-width:100%}
+button,a{cursor:pointer;display:inline-block;font-weight:600}button:hover,a:hover{border-color:#49e4b7}
+.primary{color:#09221b;background:#49e4b7;border-color:transparent}.off,#error{color:#ff938e}
+.line{border-top:1px solid #283442;padding:17px 0}.fill{flex:1;min-width:145px;overflow-wrap:anywhere}
+#login{max-width:465px;margin:12vh auto}#login a,#login button{width:100%;text-align:center;margin-top:12px}
+#issued{margin-top:22px}#issued input{min-width:150px;flex:1}#users{margin-top:20px}#error{position:sticky;top:8px;background:#151c26}
+[hidden]{display:none!important}@media(max-width:540px){.line .fill{flex-basis:100%}.row{gap:8px}button,select{padding:9px;font-size:14px}}
+</style></head>
+<body><main>
+<header><strong><em>❯❯</em>Edgeflow</strong><a hidden id="back" href="/">Сканер</a><button hidden id="exit">Выйти</button></header>
+<p id="error" role="alert"></p>
+<section id="login" hidden><h1>Вход в Edgeflow</h1>
+<p id="hint">Откройте бота и нажмите «Запустить» или отправьте /site. Откройте личную ссылку на нужном устройстве в течение 5 минут.</p>
+<button class="primary" id="enter" hidden></button>
+<a class="primary" href="BOT_LINK" id="bot">Открыть Telegram ↗</a>
+<small style="margin-top:16px">Первый вход друга — по приглашению владельца. Никому не передавайте личную ссылку.</small></section>
+<div id="profile" hidden><h1 id="title"></h1><p id="identity"></p>
+<section id="guest" hidden><h2>Личный кабинет</h2><p>Ваш журнал общий для сайта и Telegram. Бюджет и фильтры сайта сохраняются отдельно от настроек бота.</p><a class="primary" href="/journal">Открыть журнал</a></section>
+<div id="admin" hidden><section><h2>Пригласить друга</h2>
+<p>Одна ссылка для одного человека. Действует 24 часа. Доступ к сайту и боту начинается с активации в Telegram.</p>
+<div class="row"><select id="plan" aria-label="Срок доступа"></select><button class="primary" id="invite">Создать приглашение</button></div>
+<div id="issued" hidden><div class="row"><input aria-label="Приглашение" id="url" readonly><button id="copy">Копировать</button></div><p id="expiry"></p></div></section>
+<section><h2 id="count"></h2><small>Отключение закрывает сайт и бота. Журнал сохраняется. После смены срока нужно войти заново.</small><div id="users"></div></section></div></div>
+</main><script>
+const el=id=>document.getElementById(id)
+async function api(url,body){
+ const r=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json','X-Scan':'1'},body:JSON.stringify(body)}:{})
+ const d=await r.json()
+ if(!r.ok)throw Error(d.error||'Ошибка запроса')
+ return d
+}
+function action(b,fn){
+ b.onclick=async()=>{b.disabled=true;el('error').textContent=''
+ try{await fn()}catch(e){el('error').textContent=e.message}finally{b.disabled=false}}
+}
+function plans(select,data){
+ select.replaceChildren()
+ for(const [k,v] of Object.entries(data))select.add(new Option(v,k))
+ select.value='7'
+}
+function render(data){
+ el('profile').hidden=el('back').hidden=el('exit').hidden=false
+ el('title').textContent=data.admin?'Управление доступом':'Мой аккаунт'
+ el('identity').textContent='Telegram ID '+data.uid+' · '+data.status
+ el('guest').hidden=data.admin
+ if(!data.admin)return
+ el('admin').hidden=false
+ el('count').textContent='Пользователи · '+data.users.filter(u=>u.active).length+' из '+data.users.length+' активны'
+ const users=el('users')
+ users.textContent=data.users.length?'':'После активации здесь появится первый пользователь.'
+ for(const u of data.users){
+   const line=document.createElement('div')
+   line.className='row line'
+   line.innerHTML='<div class="fill"><b></b><small></small></div><select aria-label="Новый срок"></select><button>Применить</button><button class="off">Отключить</button>'
+   const [label,select,apply,off]=line.children
+   label.firstChild.textContent=u.name+' · '+u.uid
+   label.lastChild.textContent=u.status
+   plans(select,data.plans)
+   const grant=async plan=>render(await api('/api/grant',{uid:u.uid,rev:u.rev,plan}))
+   action(apply,()=>{if(confirm('Изменить срок для '+u.name+'? Дни добавляются к активному сроку и заменяют бессрочный доступ.'))return grant(select.value)})
+   off.hidden=!u.active
+   action(off,()=>grant('off'))
+   users.append(line)
+ }
+}
+async function init(){
+ if(!window.edgeAccount){
+   const code=location.hash.slice(1)
+   history.replaceState(null,'','/login')
+   el('login').hidden=false
+   if(!code)return
+   const info=await api('/auth/preview',{code})
+   el('hint').textContent='Убедитесь, что это ваш Telegram ID. Используйте только ссылку из личного чата с ботом.'
+   el('enter').textContent='Войти · ID '+info.uid
+   el('enter').hidden=false
+   el('bot').className=''
+   action(el('enter'),async()=>{await api('/auth/login',{code});location.replace('/')})
+   return
+ }
+ const data=await api('/api/account')
+ render(data)
+ action(el('exit'),async()=>{await api('/auth/logout',{});location.replace('/login')})
+ if(!data.admin)return
+ plans(el('plan'),data.plans)
+ action(el('invite'),async()=>{
+   const r=await api('/api/invite',{plan:el('plan').value})
+   el('url').value=r.url
+   el('expiry').textContent='Активировать до '+new Date(r.until*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК'
+   el('copy').textContent='Копировать'
+   el('issued').hidden=false
+ })
+ action(el('copy'),async()=>{el('url').select();await navigator.clipboard.writeText(el('url').value);el('copy').textContent='Скопировано'})
+}
+init().catch(e=>el('error').textContent=e.message)
+</script></body></html>

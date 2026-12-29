@@ -82,6 +82,10 @@ if ! command -v caddy >/dev/null; then apt-get install -y -qq caddy; fi
 if [[ ! -s /root/edgeflow-password ]]; then
   (umask 077; openssl rand -hex 16 > /root/edgeflow-password)
 fi
+if [[ -f /etc/systemd/system/edgeflow-telegram.service.d/site.conf ]]; then
+  echo "Вход через Telegram уже настроен. Для обновления используй enable-site.sh"
+  exit 0
+fi
 pass=$(cat /root/edgeflow-password)
 # Caddy 2.6 reads a newline-terminated password.
 hash=$(caddy hash-password <<<"$pass")

@@ -1,4 +1,6 @@
 """One writer (the Telegram polling loop), one private registry per bot owner."""
+import threading
+from functools import wraps
 import hashlib
 import json
 import secrets
@@ -21,8 +23,17 @@ def describe(user):
     return ('Истекла ' if user['end']<=time.time() else 'Подписка до ')+date(user['end'])
 
 
+def serialized(method):
+    @wraps(method)
+    def locked(self,*args,**kwargs):
+        with self.lock:
+            return method(self,*args,**kwargs)
+    return locked
+
+
 class Access:
     def __init__(self,path):
+        self.lock=threading.RLock()
         self.path=path
         self.data=json.loads(path.read_text()) if path.exists() else dict(users={},links={})
 
@@ -36,10 +47,12 @@ class Access:
         tmp.replace(self.path)
         self.data=data
 
+    @serialized
     def active(self,uid):
         user=self.users.get(str(uid))
         return bool(user and not user.get('revoked') and (not user['end'] or time.time()<user['end']))
 
+    @serialized
     def issue(self,plan):
         if plan not in PLANS:
             raise ValueError
@@ -51,6 +64,7 @@ class Access:
         self.commit(dict(self.data,links=links))
         return code,links[digest]['until']
 
+    @serialized
     def redeem(self,uid,name,code):
         digest=hashlib.sha256(code.encode()).hexdigest()
         links=self.data['links'].copy()
@@ -61,6 +75,7 @@ class Access:
         self.grant(uid,link['plan'],rev,name=name,links=links)
         return True
 
+    @serialized
     def grant(self,uid,plan,rev,name=None,links=None):
         old=self.users.get(str(uid))
         if old is None and links is None:

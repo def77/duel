@@ -1,4 +1,5 @@
 'use strict'
+const storagePrefix=window.edgeAccount&&!window.edgeAccount.admin?'user-'+window.edgeAccount.uid+'-':''
 const $=id=>document.getElementById(id)
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const today=()=>new Date(Date.now()+10800000).toISOString().slice(0,16)
@@ -8,8 +9,8 @@ const title=(d,day=true)=>date(day?d:d+'-01').toLocaleDateString('ru',{day:day?'
 const fmt=(n,d=2)=>n.toLocaleString('ru',{minimumFractionDigits:d,maximumFractionDigits:d})
 const sign=n=>n>0?'+':''
 const cls=n=>n>0?'pos':n<0?'neg':''
-let rows=[],visible=[],editing=null,layout=localStorage.getItem('journal-view')==='month'?'month':'night'
-let month='',picked='',rub=false,rate=Number(localStorage.getItem('journal-fx'))||0,busy=false
+let rows=[],visible=[],editing=null,layout=localStorage.getItem(storagePrefix+'journal-view')==='month'?'month':'night'
+let month='',picked='',rub=false,rate=Number(localStorage.getItem(storagePrefix+'journal-fx'))||0,busy=false
 const money=(n,signed=false)=> (signed?sign(n):'')+fmt(n*(rub?rate:1)/100)
 const unit=()=>rub?'RUB':'USDT'
 const colors=new Map(Object.entries({Polymarket:'#4876ed','Predict.fun':'#9764ec',Duel:'#f07152',BetBoom:'#cf405b'}))
@@ -213,7 +214,7 @@ document.addEventListener('click',e=>{
  if(!b)return
  const d=b.dataset
  if(d.layout){
-  layout=d.layout;localStorage.setItem('journal-view',layout);picked=''
+  layout=d.layout;localStorage.setItem(storagePrefix+'journal-view',layout);picked=''
  }
  else if(d.days)period(+d.days)
  else if(d.edit)return edit(rows.find(r=>r.id===+d.edit))
@@ -236,7 +237,7 @@ for(const id of ['place','status','group','search'])$(id).oninput=()=>{picked=''
 $('usd').onclick=()=>{rub=false;render()}
 $('fx').onclick=$('rub').onclick=()=>{
  const n=Number(prompt('Сколько рублей за 1 USDT? Курс для всех сумм отчёта.',rate||'')?.replace(',','.'))
- if(n>0&&n<1e6){rate=n;rub=true;localStorage.setItem('journal-fx',n);render()}
+ if(n>0&&n<1e6){rate=n;rub=true;localStorage.setItem(storagePrefix+'journal-fx',n);render()}
 }
 $('share').onclick=async()=>{
  const s=stats(visible)
@@ -252,8 +253,8 @@ document.addEventListener('visibilitychange',()=>{
 period(30)
 load().then(()=>{
  if(new URLSearchParams(location.search).has('new')){
-  edit(JSON.parse(sessionStorage.getItem('edge-draft')||'{}'))
-  sessionStorage.removeItem('edge-draft')
+  edit(JSON.parse(sessionStorage.getItem(storagePrefix+'edge-draft')||'{}'))
+  sessionStorage.removeItem(storagePrefix+'edge-draft')
   history.replaceState(null,'','/journal')
  }
 })
