@@ -1,7 +1,6 @@
 @font-face{font-family:Inter;src:url(inter.ttf);font-weight:100 900;font-display:swap}
 *{box-sizing:border-box}
 body{--bg:#0b0f15;--card:#121922;--surface:#19222f;--fg:#f0f5ff;--muted:#91a1b7;--line:#253140;--green:#49e4b7;--red:#ff808e;--accent:var(--green);--on:#071d19;--rad:15px;color-scheme:dark;margin:0;background:var(--bg);color:var(--fg);font:500 13px Inter,sans-serif;font-variant-numeric:tabular-nums}
-body.month{--bg:#11101c;--card:#1c1b2b;--surface:#28273d;--line:#34324a;--fg:#f7f5ff;--muted:#aaa8c4;--accent:#baa2ff;--green:#76e3ca;--on:#211536;--rad:18px}
 .wrap{width:min(1450px,94%);margin:auto}
 .flex,.seg,.brand{display:flex;align-items:center;gap:12px}
 .push{margin-left:auto}

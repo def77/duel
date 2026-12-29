@@ -51,7 +51,7 @@ function chart(r){
  const points=cum.map((v,j)=>[Math.round(4+311*(j+1)/levels.length),Math.round(81-74*v/sum)])
  const d='M4 81 '+points.map(([x,y])=>'H'+x+'V'+y).join(' ')
  return '<div class="flex between axis"><small>Глубина '+(bids?'покупок':'продаж')+'</small><small>'+Math.round(sum).toLocaleString('ru')+' долей</small></div>'+
- '<svg class="chart" viewBox="0 0 320 88" preserveAspectRatio="none"><defs><linearGradient id="depth'+r.at+'" x2="0" y2="1"><stop stop-color="#49e4b7" stop-opacity=".28"/><stop offset="1" stop-color="#49e4b7" stop-opacity="0"/></linearGradient></defs><path d="M0 20H320M0 41H320M0 62H320" stroke="#30414b" stroke-dasharray="4 4"/><path d="'+d+' V88H4Z" fill="url(#depth'+r.at+')"/><path d="'+d+'" stroke="#49e4b7" fill="none" stroke-width="2.3"/><circle cx="315" cy="7" r="4" fill="#49e4b7"/></svg>'+
+ '<svg class="chart" viewBox="0 0 320 88" preserveAspectRatio="none"><defs><linearGradient id="depth'+r.at+'" x2="0" y2="1"><stop stop-color="var(--green,#49e4b7)" stop-opacity=".28"/><stop offset="1" stop-color="var(--green,#49e4b7)" stop-opacity="0"/></linearGradient></defs><path d="M0 20H320M0 41H320M0 62H320" stroke="var(--grid,#30414b)" stroke-dasharray="4 4"/><path d="'+d+' V88H4Z" fill="url(#depth'+r.at+')"/><path d="'+d+'" stroke="var(--green,#49e4b7)" fill="none" stroke-width="2.3"/><circle cx="315" cy="7" r="4" fill="var(--green,#49e4b7)"/></svg>'+
  '<div class="flex between axis"><small>'+cent(levels[0][0])+'</small><small>Накопленный объём</small><small>'+cent(levels.at(-1)[0])+'</small></div>'
 }
 function leg(name,team,price,cost){

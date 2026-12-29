@@ -306,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path.path=='/':
                 data = (ROOT/'index.html').read_bytes()
                 mime='text/html; charset=utf-8'
-            elif path.path in ('/edge/simulator.js','/edge/simulator.css','/edge/journal.js','/edge/journal.css','/edge/app.js','/edge/style.css','/edge/inter.ttf','/edge/classic.html','/edge/OFL.txt','/edge/LUCIDE.txt'):
+            elif path.path in ('/edge/theme.js','/edge/theme.css','/edge/simulator.js','/edge/simulator.css','/edge/journal.js','/edge/journal.css','/edge/app.js','/edge/style.css','/edge/inter.ttf','/edge/classic.html','/edge/OFL.txt','/edge/LUCIDE.txt'):
                 asset=ROOT/path.path[1:]
                 data=asset.read_bytes()
                 mime={'.js':'text/javascript','.css':'text/css','.ttf':'font/ttf','.html':'text/html; charset=utf-8','.txt':'text/plain'}[asset.suffix]

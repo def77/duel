@@ -1,0 +1,57 @@
+/* Form controls, navigation and profit colours use distinct roles. */
+html[data-theme=lavender] body{
+ --bg:#11101c;--card:#1c1b2b;--surface:#28273d;--stroke:#34324a;--fg:#f7f5ff;--muted:#aaa8c4;
+ --accent:#baa2ff;--green:#76e3ca;--red:#ff808e;--on:#211536;--rad:18px;--hover:#d1beff;
+ --selected:#322a4c;--depth:#373153;--grid:#484560
+}
+html[data-theme=white] body{
+ color-scheme:light;--bg:#f4f7fa;--card:#fff;--surface:#edf2f7;--stroke:#dbe3eb;--fg:#162639;--muted:#53667b;
+ --accent:#08765c;--green:#067553;--red:#be3147;--on:#fff;--rad:16px;--hover:#075e4b;
+ --selected:#e2f5ee;--depth:#c8eade;--grid:#d6e0e9
+}
+html:is([data-theme=lavender],[data-theme=white]) body{
+ --line:var(--stroke);--panel:var(--card);--ink:var(--fg);--mute:var(--muted);--a:var(--accent);--pink:var(--red)
+}
+html[data-theme=white] .card,html[data-theme=white] .box,html[data-theme=white] .group{
+ box-shadow:0 3px 12px #24364e06
+}
+html[data-theme] body.scanner{--line:1px solid var(--stroke,#252e39)}
+html:not([data-theme=graphite]) header{background:var(--card)}
+html:not([data-theme=graphite]) .brand path{fill:var(--accent)}
+html:not([data-theme=graphite]) :is(.circle,#badge,.hdr,summary:hover,details[open]){
+ background:var(--surface);color:var(--fg)
+}
+html:not([data-theme=graphite]) .more{color:var(--muted)}
+html:not([data-theme=graphite]) :is(.green,.ok,#profit,#state:not(.warn)){color:var(--green)}
+html:not([data-theme=graphite]) .tools small:not(.off):before{background:var(--green)}
+html:not([data-theme=graphite]) .primary{color:var(--on)}
+html:not([data-theme=graphite]) .primary:hover{background:var(--hover)}
+html:not([data-theme=graphite]) :is(option,.pair input,.amountBox){background:var(--bg);color:var(--fg)}
+html:not([data-theme=graphite]) .tr:not(.columns):hover{background:var(--surface);border-color:var(--stroke)}
+html:not([data-theme=graphite]) .tr.active:not(.columns){background:var(--selected)}
+html:not([data-theme=graphite]) :is(.journalSave,.priceModes button[aria-pressed=true]){
+ background:var(--selected);border-color:color-mix(in srgb,var(--accent) 45%,var(--stroke));color:var(--accent)
+}
+html:not([data-theme=graphite]) .depth{background:linear-gradient(to right,var(--depth) var(--n),var(--surface) var(--n))}
+html[data-theme=white] :is(#notice:not(:empty),.age.warning,.warning,#amountMessage,.sizeWarning,#state.warn,.freshness span:first-child:not(.green)){color:#935100}
+html[data-theme=white] .live{color:var(--red)}
+html[data-theme=white] .team .game{filter:saturate(1.25) brightness(.74)}
+html[data-theme=white] dialog::backdrop{background:#15263b55}
+html[data-theme=white] dialog{box-shadow:0 18px 70px #14213526}
+#settings [hidden]{display:none}
+.prefTabs{display:flex;gap:4px;padding:4px;border-radius:11px;background:var(--bg);margin-top:16px}
+.prefTabs button{flex:1;background:none;color:var(--mute);border:0;height:36px;padding:0 5px}
+.prefTabs button[aria-pressed=true]{color:var(--a);background:var(--panel);box-shadow:0 1px 5px #0001}
+.palettes{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.palettes button{display:flex;flex-direction:column;align-items:stretch;gap:12px;padding:6px 6px 11px;height:auto;font-size:13px;border-radius:12px}
+.palettes button[aria-pressed=true]{border-color:var(--a);box-shadow:0 0 0 1px var(--a);color:var(--a)}
+.palettes button[aria-pressed=true] span:after{content:' ✓'}
+[data-palette=graphite]{--base:#0b0f14;--tile:#19232f;--key:#49e4b7}
+[data-palette=lavender]{--base:#11101c;--tile:#302e48;--key:#baa2ff}
+[data-palette=white]{--base:#f3f6fa;--tile:#fff;--key:#08765c}
+.palettes b{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:6px 1fr 1fr;gap:5px;border-radius:7px;background:var(--base);padding:10px;height:90px}
+.palettes b:before,.palettes b:after,.palettes em{content:'';border-radius:3px;background:var(--tile);box-shadow:0 0 0 1px #8e9ba124}
+.palettes b:before{background:var(--key);grid-column:span 2;width:65%}
+.palettes b:after{grid-column:span 3;background:linear-gradient(90deg,var(--key) 4%,var(--tile) 4%)}
+.palettes em:first-child{grid-column:3}
+@media(max-width:480px){.palettes{grid-template-columns:1fr}.palettes button{flex-direction:row;align-items:center;padding:7px}.palettes b{width:88px;height:57px;padding:6px;gap:3px}}

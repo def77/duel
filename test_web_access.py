@@ -65,6 +65,10 @@ class WebTest(unittest.TestCase):
         self.call('/api/grant',user,dict(plan='off',uid=3,rev=1),403)
         self.call('/api/settings',user,dict(key='game',value='nba'))
         self.assertEqual(self.site.settings(2),dict(game='nba'))
+        self.call('/api/settings',user,dict(key='theme',value='lavender'))
+        self.assertEqual(self.site.settings(2)['theme'],'lavender')
+        self.assertIn(b'"theme": "lavender"',self.call('/journal',user))
+        self.call('/api/settings',user,dict(key='theme',value='unknown'),400)
         self.assertEqual(self.site.settings(3),{})
         self.call('/api/settings',user,dict(key='game',value='<tag>'),400)
         row=dict(match='A · B',market='Серия',a='Predict.fun',b='Duel',

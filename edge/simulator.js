@@ -19,9 +19,9 @@ function draw(info,pairs){
  let path='M0 125'
  for(const [t,n] of points)path+=' H'+(800*(t-a)/(b-a)).toFixed(2)+' V'+(125-118*n/Math.max(sum,1)).toFixed(2)
  $('chart').innerHTML=pairs.length?`<svg viewBox="0 0 800 130" preserveAspectRatio="none" role="img" aria-label="Накопленная прибыль пар">
- <defs><linearGradient id="shade" x2="0" y2="1"><stop stop-color="#49e4b7" stop-opacity=".35"/><stop offset="1" stop-color="#49e4b7" stop-opacity=".01"/></linearGradient></defs>
- <path d="M0 8H800 M0 47H800 M0 86H800 M0 125H800" stroke="#304050" stroke-dasharray="4 6"/>
- <path d="${path} V130 H0 Z" fill="url(#shade)"/><path d="${path}" stroke="#49e4b7" stroke-width="2.5" fill="none" vector-effect="non-scaling-stroke"/></svg>`:'Пока нет пар, прошедших обе проверки'
+ <defs><linearGradient id="shade" x2="0" y2="1"><stop stop-color="var(--green,#49e4b7)" stop-opacity=".35"/><stop offset="1" stop-color="var(--green,#49e4b7)" stop-opacity=".01"/></linearGradient></defs>
+ <path d="M0 8H800 M0 47H800 M0 86H800 M0 125H800" stroke="var(--grid,#304050)" stroke-dasharray="4 6"/>
+ <path d="${path} V130 H0 Z" fill="url(#shade)"/><path d="${path}" stroke="var(--green,#49e4b7)" stroke-width="2.5" fill="none" vector-effect="non-scaling-stroke"/></svg>`:'Пока нет пар, прошедших обе проверки'
 }
 function render(){
  const q=$('search').value.toLowerCase().trim(),venue=$('venue').value

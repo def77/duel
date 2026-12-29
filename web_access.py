@@ -20,7 +20,7 @@ from subscriptions import DAY, PLANS, describe
 ROOT = Path(__file__).parent
 COOKIE = '__Host-edgeflow'
 TTL = 30 * DAY
-ASSETS = {'app.js','style.css','inter.ttf','journal.js','journal.css','simulator.js','simulator.css'}
+ASSETS = {'app.js','theme.css','theme.js','style.css','inter.ttf','journal.js','journal.css','simulator.js','simulator.css'}
 PAGES = {'/':'index.html','/journal':'edge/journal.html','/simulator':'edge/simulator.html'}
 
 
@@ -83,7 +83,7 @@ class Website:
         with closing(sqlite3.connect(self.path)) as db, db:
             if change is not None:
                 key,value=change['key'],change['value']
-                choices={'venueMode':('both','poly','predict'),'role':('maker','taker','improve'),
+                choices={'theme':('graphite','lavender','white'),'venueMode':('both','poly','predict'),'role':('maker','taker','improve'),
                          'game':('all','esports',*self.hub.games)}
                 if key=='prefs':
                     bounds={'bank':(1,1e6),'minSize':(0,1e9),'limit':(.01,1e6),'threshold':(0,1e5)}

@@ -6,7 +6,7 @@ from pathlib import Path
 
 site=Path('work/site')
 (site/'edge').mkdir(parents=True,exist_ok=True)
-for f in ('inter.ttf','style.css','LUCIDE.txt','OFL.txt'):
+for f in ('inter.ttf','style.css','theme.css','theme.js','LUCIDE.txt','OFL.txt'):
     shutil.copy('edge/'+f,site/'edge')
 for f in ('worker.js','bridge.js'):
     shutil.copy('pages/'+f,site)
