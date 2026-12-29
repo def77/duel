@@ -23,7 +23,7 @@ HELP = ('Edgeflow · /settings — фильтры\n'
         '/now — текущие вилки\n/journal — журнал и расчёт исходов\n'
         '/budget 100 — бюджет в $\n/roi 0,5 — порог в процентах\n'
         '/pause — пауза уведомлений\n/resume — включить\n/status — состояние')
-GAMES={'cs2':'CS2','dota2':'Dota 2','val':'Valorant','lol':'LoL','codmw':'CoD','rl':'Rocket League','hok':'HoK','mlbb':'MLBB'}
+GAMES={'cs2':'CS2','dota2':'Dota 2','val':'Valorant','lol':'LoL','codmw':'CoD','rl':'Rocket League','hok':'HoK','mlbb':'MLBB','nba':'NBA','nhl':'NHL','soccer':'Футбол','tennis':'Теннис'}
 CHOICES={'venue':{'both':'Обе','poly':'Polymarket','predict':'Predict.fun'},
          'mode':{'':'Все','0':'Прематч','1':'Лайв'},
          'role':{'taker':'Тейкер','maker':'Мейкер','improve':'Мейкер +1 шаг'}}
@@ -68,7 +68,7 @@ def signals(data,s,now):
     for m in data.get('items',[]):
         if m.get('error') or m.get('venue') not in VENUES:
             continue
-        if s['venue'] not in ('both',m['venue']) or m['slug'].split('-')[0] not in s['games']:
+        if s['venue'] not in ('both',m['venue']) or (m.get('game') or m['slug'].split('-')[0]) not in s['games']:
             continue
         if s['mode'] and bool(int(s['mode']))!=m['live']:
             continue
@@ -154,7 +154,7 @@ def card(signal,ref):
     buttons=[links,[dict(text='↻ Обновить кэфы',callback_data='refresh:'+ref),
                     dict(text='Изменить сумму',callback_data='size:'+ref)],
              [dict(text='В журнал',callback_data='save:'+ref)]]
-    draft=dict(match=(a+' · '+b)[:240],market='Победитель серии',a=name,b='Duel',
+    draft=dict(match=(m['title']+' · '+a if m.get('game')=='soccer' else a+' · '+b)[:240],market=m.get('market','Победитель серии'),a=name,b='Duel',
                mode='live' if m['live'] else 'pre',status='open',pa=0,pb=0,
                sa=round(cost*100),sb=round(x['duel']*100),oa=round(x['shares']/cost*1e6),
                ob=round(odds*1e6),memo=f'TG {ref} · {role} · комиссия {x["fee"]:.2f} включена')
@@ -199,7 +199,7 @@ class Bot:
         return result["message_id"]
 
     def scan(self,fetch=None):
-        params=dict(direct=True,stream=True,venue='both',game='all',mode='',
+        params=dict(direct=True,stream=True,venue='both',game=self.s['games'][0] if len(self.s['games'])==1 else 'all',mode='',
                                role=self.s['role'],budget=self.s['budget'],
                                limit=self.s['limit'] or None,threshold=self.s['roi'])
         data=fetch(params) if fetch else local('scan',params)
@@ -382,7 +382,7 @@ class Bot:
         for field,choices in CHOICES.items():
             buttons.append([button(v,f'set:{field}:{k}',s[field]==k) for k,v in choices.items()])
         games=[button(v,'game:'+k,k in s['games']) for k,v in GAMES.items()]
-        buttons.extend([games[:3],games[3:6],games[6:],[button('Все игры','game:all',len(s['games'])==len(GAMES))]])
+        buttons.extend([games[:3],games[3:6],games[6:8],games[8:10],games[10:],[button('Все игры','game:all',len(s['games'])==len(GAMES))]])
         nums=[button(label+' · '+('нет' if k=='limit' and not s[k] else f'{s[k]:g}'),'number:'+k)
               for k,(label,_,_) in NUMBERS.items()]
         buttons.extend([nums[:2],nums[2:],[button('Включить уведомления' if s['paused'] else 'Пауза','toggle')]])

@@ -108,7 +108,7 @@ def initial(m,i,x,now):
             break
         size=round(size-.01,2)
     result=dict(at=now,budget=BUDGET,title=m['title'],teams=m['teams'],venue=m['venue'],market=str(m['id']),
-                slug=m['slug'],live=m['live'],start=m['start'],side=i,odds=odds,
+                game=m.get('game','esports'),slug=m['slug'],live=m['live'],start=m['start'],side=i,odds=odds,
                 size=size,limit=x['worstAsk'],roi=x['roi'],stamp=m['stamp'],book=x['bookTime'],
                 path=m.get('duelPath'),status='book')
     if not q or not eligible(q,odds):
@@ -321,9 +321,9 @@ def observe(db,matches,now,ending):
                 continue
             key=(venue,market,side,m['live'],m.get('duelPath') or m['slug'])
             if key not in active:
-                db.execute("""INSERT INTO lifetimes(signal,venue,stage,title,team,start,last,peak,status)
-                              VALUES(?,?,?,?,?,?,?,?,'open')""",
-                           (json.dumps(key),venue,m['live'],m['title'],m['teams'][side],now,now,x['roi']))
+                db.execute("""INSERT INTO lifetimes(signal,venue,stage,title,team,start,last,peak,status,game)
+                              VALUES(?,?,?,?,?,?,?,?,'open',?)""",
+                           (json.dumps(key),venue,m['live'],m['title'],m['teams'][side],now,now,x['roi'],m.get('game','esports')))
 
 
 class Run:
@@ -336,6 +336,8 @@ class Run:
                 self.db.execute("""CREATE TABLE IF NOT EXISTS lifetimes(
                     id INTEGER PRIMARY KEY,signal TEXT,venue TEXT,stage INTEGER,title TEXT,
                     team TEXT,start REAL,last REAL,peak REAL,status TEXT)""")
+                if not any(row[1]=='game' for row in self.db.execute('PRAGMA table_info(lifetimes)')):
+                    self.db.execute("ALTER TABLE lifetimes ADD COLUMN game TEXT DEFAULT 'esports'")
                 self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS active_signal ON lifetimes(signal) WHERE status='open'")
             self.db.execute('CREATE TABLE IF NOT EXISTS run(id INTEGER PRIMARY KEY, body TEXT)')
             self.db.execute('CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY, body TEXT)')

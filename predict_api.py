@@ -66,8 +66,8 @@ class Client:
             for market in body['data']: market['_date']=date
         return body
 
-    def categories(self):
-        params = dict(first=100,status='OPEN',tagIds=83)
+    def categories(self,tags=83):
+        params = dict(first=100,status='OPEN',tagIds=tags)
         seen = set()
         for _ in range(20):
             page = self.get('categories',**params)

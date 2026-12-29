@@ -10,6 +10,7 @@ import direct
 import predict
 import predict_api
 import scanner
+import sports
 
 URLS = {'poly':'wss://ws-subscriptions-clob.polymarket.com/ws/market',
         'predict':'wss://ws.predict.fun/ws'}
@@ -50,6 +51,7 @@ def follow(live):
                 lag=time.time()-stamp
                 if -2<=lag<DUEL_TTL[live]:
                     rows=direct.convert_all(events,catalog,live,stamp)
+                    rows.extend(sports.widget(events,catalog,live,stamp))
                     feeds[live]=(stamp,{r['id']:r for r in rows})
                     retry=1
                 t=time.monotonic()
@@ -165,6 +167,7 @@ class Engine:
     def __init__(self,venue):
         self.venue=venue
         self.schedule=(0,{})
+        self.sport_schedule=(0,{},'загружаем спортивное расписание')
         self.catalog_error=''
         self.catalog_note=''
         self.targets={}
@@ -182,7 +185,7 @@ class Engine:
         self.book_note=''
         if venue=='predict' and predict_api.client.key:
             launch(self.batch_books)
-        for job in (self.catalog,self.socket,self.run): launch(job)
+        for job in (self.catalog,self.sport_catalog,self.socket,self.run): launch(job)
 
     def catalog(self):
         while True:
@@ -197,6 +200,26 @@ class Engine:
                 logging.warning('%s schedule: %s',self.venue,self.catalog_error)
                 self.wake.set()
                 time.sleep(10)
+
+    def sport_catalog(self):
+        if self.venue=='predict' and not predict_api.client.key:
+            self.sport_schedule=(0,{},'Для спорта нужен официальный API Predict.fun')
+            return
+        while True:
+            try:
+                if self.venue=='poly':
+                    rows,failed=sports.poly_catalog()
+                    note=('Нет расписания: '+', '.join(failed)) if failed else ''
+                else:
+                    entries=predict_api.client.categories(','.join(sports.TAGS.values()))
+                    rows=sports.predict_rows(entries,time.time())
+                    note=f'Спорт · рынков {len(rows)}'
+                self.sport_schedule=(time.time(),rows,note)
+            except Exception as exc:
+                stamp,rows,_=self.sport_schedule
+                self.sport_schedule=(stamp,rows,'Ошибка расписания спорта · '+type(exc).__name__)
+            self.wake.set()
+            time.sleep(45)
 
     def socket(self):
         retry=1
@@ -280,6 +303,10 @@ class Engine:
                 states={p:states.get(p,{}) for p in profiles}
                 now=time.time()
                 updated,rows=self.schedule
+                sport_time,sport_rows,sport_note=self.sport_schedule
+                if now-updated>90: rows={}
+                if now-sport_time>90: sport_rows={}
+                rows={**rows,**sport_rows}
                 events={}
                 warnings=[note for note in (self.catalog_note,self.book_note) if note]
                 snapshot=feeds.copy()
@@ -288,8 +315,8 @@ class Engine:
                     if now-stamp<DUEL_TTL[live]:
                         events.update(part)
                     else: warnings.append(('Лайв' if live else 'Прематч')+' Duel ожидает свежую линию.')
-                if now-updated>90 or not events:
-                    if now-updated>90:
+                if not rows or not events:
+                    if not rows:
                         reason=self.catalog_error or ('расписание устарело' if updated else 'загружаем расписание')
                     else:
                         reason='нет свежей линии Duel'
@@ -302,7 +329,7 @@ class Engine:
                 hot=set()
                 output={}
                 # Match once per filter, independent of budget and execution mode.
-                revision=(updated,tuple((k,v[0]) for k,v in snapshot.items()),tuple(warnings),int(now))
+                revision=(updated,sport_time,sport_note,tuple((k,v[0]) for k,v in snapshot.items()),tuple(warnings),int(now))
                 if previous!=revision:
                     matches={}
                     previous=revision
@@ -311,7 +338,13 @@ class Engine:
                     if (game,mode) not in matches:
                         filtered={k:e for k,e in events.items() if not mode or int(mode)==e['live']}
                         try:
-                            matches[game,mode]=direct.evaluate(rows,filtered,lambda *_:[],budget,mode,game,warnings)
+                            if game in ('all','esports',*sports.TAGS):
+                                extra=[sport_note] if sport_note and game!='esports' else []
+                                if game in ('all','esports') and now-updated>90:
+                                    extra.append(self.catalog_error or 'Загрузка киберспорта')
+                                matches[game,mode]=sports.evaluate(rows,filtered,budget,mode,game,warnings+extra)
+                            else:
+                                matches[game,mode]=direct.evaluate(rows,filtered,lambda *_:[],budget,mode,game,warnings)
                         except ValueError as exc:
                             matches[game,mode]=dict(error=str(exc))
                     base=matches[game,mode]
@@ -448,7 +481,7 @@ def combined(pair,profile):
 
 
 def scan(venue,budget,threshold,limit,role,game,mode):
-    if not 1<=budget<=1000000 or mode not in ('','0','1') or game not in ('all',*direct.SPORTS.values()):
+    if not 1<=budget<=1000000 or mode not in ('','0','1') or game not in ('all','esports',*sports.TAGS,*direct.SPORTS.values()):
         raise ValueError('Проверьте параметры сканера.')
     with lock:
         if not engines:

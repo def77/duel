@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Симулятор · Edgeflow</title><link rel="stylesheet" href="/edge/journal.css?v=2"><link rel="stylesheet" href="/edge/simulator.css?v=life1">
-<script defer src="/edge/simulator.js?v=life1"></script></head><body>
+<script defer src="/edge/simulator.js?v=sport1"></script></head><body>
 <header><div class="wrap flex">
 <a class="brand" href="/"><svg width="30" height="28" viewBox="0 0 34 32"><path fill="currentColor" d="M0 26L12 5H20L8 26ZM12 26L24 5H32L20 26Z"/></svg>Edgeflow</a>
 <a href="/" class="nav">Сканер</a><a href="/journal" class="nav">Журнал</a><a class="nav active" href="/simulator">Симулятор</a>
@@ -17,6 +17,7 @@
 <p class="notice">Виртуальные сделки · В расчёт прибыли входят только пары. Непокрытые покупки показаны отдельно. Фактический приём ставок Duel неизвестен.</p>
 <section class="card lifespan" id="life" hidden>
 <div class="flex controls"><h2>Срок жизни вилок</h2>
+<select id="lifeSport" aria-label="Спорт для срока жизни"><option value="">Все виды</option><option value="esports">Киберспорт</option><option value="nba">NBA</option><option value="nhl">NHL</option><option value="soccer">Футбол</option><option value="tennis">Теннис</option></select>
 <select id="marketFilter" class="push" aria-label="Биржа для статистики"><option value="">Обе биржи</option><option value="poly">Polymarket</option><option value="predict">Predict.fun</option></select>
 <select id="phase" aria-label="Стадия матча"><option value="">Все матчи</option><option value="0">Прематч</option><option value="1">Лайв</option></select>
 <button id="lifeCSV">↓ CSV</button></div>
@@ -28,7 +29,8 @@
 <div class="flex controls"><h2>Журнал <span id="count"></span></h2>
 <div class="seg" id="tabs"><button class="on" data-f="all">Все</button><button data-f="pair">Пары</button><button data-f="active">Открытые</button><button data-f="failed">Неудачные</button></div>
 <input class="push" type="search" id="search" placeholder="Поиск команды" aria-label="Поиск команды">
+<select id="tradeSport" aria-label="Спорт для попыток"><option value="">Все виды</option><option value="esports">Киберспорт</option><option value="nba">NBA</option><option value="nhl">NHL</option><option value="soccer">Футбол</option><option value="tennis">Теннис</option></select>
 <select aria-label="Биржа" id="venue"><option value="">Обе биржи</option><option>Polymarket</option><option>Predict.fun</option></select></div>
 <div class="line hdr"><span>Сигнал · МСК</span><span>Матч</span><span>Биржа</span><span>Duel</span><span>Статус</span><span>Расчёт</span></div>
-<div id="list"></div></section>
+<div id="tradeStats" class="flex"></div><div id="list"></div></section>
 </div></main></body></html>

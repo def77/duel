@@ -5,7 +5,8 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const fmt=n=>n.toFixed(2),cash=n=>'$'+fmt(n),pct=n=>(n>0?'+':'')+fmt(n)+'%',cent=n=>Number((n*100).toFixed(2))+' ¢'
 const time=(t,sec=false)=>new Date(t).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:sec?'2-digit':undefined,timeZone:'Europe/Moscow'})
 const date=t=>new Date(t).toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit'})
-const codes={cs2:'CS2',val:'Valorant',dota2:'Dota 2',lol:'LoL',rl:'Rocket League',codmw:'Call of Duty',hok:'Honor of Kings',mlbb:'Mobile Legends'}
+const sports={nba:'NBA',nhl:'NHL',soccer:'Футбол',tennis:'Теннис'}
+const codes={...sports,cs2:'CS2',val:'Valorant',dota2:'Dota 2',lol:'LoL',rl:'Rocket League',codmw:'Call of Duty',hok:'Honor of Kings',mlbb:'Mobile Legends'}
 const paths={val:'M2 5l11 14H8L2 12ZM22 5v7l-4 5h-5Z',dota2:'M2 2L22 22H2ZM9 2H22V15Z',lol:'M5 2H13L11 5V17H20L18 22H5L7 19V5Z',cs2:'M1 4H12V8H5V16H12V20H1ZM14 4H23V13H18V16H23V20H14V10H19V8H14Z'}
 function game(k){
  const c=({val:'#ff5368',dota2:'#ff795a',cs2:'#f2ab43',lol:'#56cfff'})[k]||'#afa1ff'
@@ -36,7 +37,7 @@ const stale=r=>Date.now()>=r.until
 const confirmed=r=>r.x.state==='confirmed'&&Date.now()<r.x.verifiedUntil*1000&&!stale(r)
 const signal=r=>(confirmed(r)||r.x.state==='maker')&&r.x.profit>0&&r.x.roi+1e-9>=prefs.threshold&&r.x.total+1e-8>=prefs.minSize
 const role=r=>r.x.role==='maker'?'Мейкер':'Тейкер'
-const rowName=r=>r.pm+' · '+r.du
+const rowName=r=>r.code==='soccer'?r.title.split(' · ').slice(2).join(' · ')+' · '+r.pm:r.pm+' · '+r.du
 const stat=(a,b)=>'<div class="flex between stat"><small>'+esc(a)+'</small><b>'+esc(b)+'</b></div>'
 function chart(r){
  const bids=r.x.role==='maker',levels=bids?r.x.bids:r.x.asks
@@ -253,7 +254,7 @@ function render(){
  $('venueColumn').textContent=venue==='both'?'Площадка':venueName(venue)
  $('venueFooter').textContent=venue==='both'?'Polymarket / Predict.fun':venueName(venue)
  const query=$('query').value.toLowerCase().trim()
- const list=(tab==='history'?archive:current).filter(r=>(venue==='both'||(r.venue||'poly')===venue)&&(tab!=='alerts'||signal(r)&&!stale(r))&&($('game').value==='all'||r.code===$('game').value)&&r.title.toLowerCase().includes(query))
+ const list=(tab==='history'?archive:current).filter(r=>(venue==='both'||(r.venue||'poly')===venue)&&(tab!=='alerts'||signal(r)&&!stale(r))&&($('game').value==='all'||($('game').value==='esports'&&!sports[r.code])||r.code===$('game').value)&&r.title.toLowerCase().includes(query))
  visible=list.filter(r=>mode==='all'||(mode==='live')===r.live)
  if(sort!=='time')visible.sort((a,b)=>dir*(a.x[sort]-b.x[sort]))
  const n= current.filter(r=>signal(r)&&!stale(r)).length
@@ -319,7 +320,7 @@ async function scan(){
    m.values.forEach((x,i)=>{
     if(!x)return
     const venue=m.venue||$('venue').value,key=[venue,m.id,i,role].join('-')
-    result.push({key,venue,transport:m.transport,stamp:m.stamp,duelPath:m.duelPath,x,at,role,limit:prefs.limit,code:m.slug.split('-')[0],slug:m.slug,title:m.title,format:m.title.match(/BO\d+/i)?.[0]||'Серия',pm:m.teams[i],du:m.teams[1-i],odds:m.odds[1-i],live:m.live,start:m.start*1000,until:Math.min(x.bookTime*1000+(x.sourceTime?10000:20000),m.stamp*1000+(m.live?5000:12000),m.live?Infinity:m.start*1000)})
+    result.push({key,venue,transport:m.transport,stamp:m.stamp,duelPath:m.duelPath,x,at,role,limit:prefs.limit,code:m.game||m.slug.split('-')[0],market:m.market,slug:m.slug,title:m.title,format:m.market||m.title.match(/BO\d+/i)?.[0]||'Серия',pm:m.teams[i],du:m.teams[1-i],odds:m.odds[1-i],live:m.live,start:m.start*1000,until:Math.min(x.bookTime*1000+(x.sourceTime?10000:20000),m.stamp*1000+(m.live?5000:12000),m.live?Infinity:m.start*1000)})
    })
   }
   const old=new Map(current.map(r=>[r.key,r]))
@@ -355,7 +356,7 @@ document.addEventListener('click',e=>{
   const r=$('detail').open?journalQuote:visible.find(v=>v.key===selected)
   if(!r)return
   const x=r.x
-  const draft={match:rowName(r),market:'Победитель серии',mode:r.live?'live':'pre',
+  const draft={match:rowName(r),market:r.market||'Победитель серии',mode:r.live?'live':'pre',
    a:venueName(r.venue),b:'Duel',sa:Math.round((x.pm+x.fee)*100),sb:Math.round(x.duel*100),
    oa:Math.round(x.shares/(x.pm+x.fee)*1e6),ob:Math.round(r.odds*1e6),
    memo:role(r)+' · '+r.pm+' / '+r.du+' · комиссия '+cash(x.fee)+' включена'}

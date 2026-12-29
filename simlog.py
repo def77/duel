@@ -42,7 +42,7 @@ def view(t,now):
     failed=s not in ('book','duel','both')
     a=t['exchange'] if bought else None
     b=t['hedge'] if pair or (pending and reverse) else None
-    return dict(at=t['at'],start=t['start'],title=t['title'],mode='Лайв' if t['live'] else 'Прематч',
+    return dict(game=t.get('game','esports'),at=t['at'],start=t['start'],title=t['title'],mode='Лайв' if t['live'] else 'Прематч',
                 order=t.get('order','legacy'),sequence='Duel → Биржа' if reverse else 'Биржа → Duel',
                 slip=100*(t['avg']-t['signalAvg']) if bought and 'signalAvg' in t else None,
                 accepted=t.get('accepted'),status=s,label=label,why=why,active=live,failed=failed,
@@ -69,7 +69,8 @@ def snapshot(legacy=False,previous=False,life=False):
         info=json.loads(db.execute('SELECT body FROM run WHERE id=1').fetchone()[0])
         trades=[json.loads(r[0]) for r in db.execute('SELECT body FROM attempts')]
         if path==current and life:
-            cursor=db.execute('SELECT venue,stage,title,team,start,last,peak,status FROM lifetimes ORDER BY start DESC')
+            game='game' if any(r[1]=='game' for r in db.execute('PRAGMA table_info(lifetimes)')) else "'esports' AS game"
+            cursor=db.execute(f'SELECT venue,stage,title,team,start,last,peak,status,{game} FROM lifetimes ORDER BY start DESC')
             names=[c[0] for c in cursor.description]
             info['lifetimes']=[dict(zip(names,row)) for row in cursor]
     now=info['last']

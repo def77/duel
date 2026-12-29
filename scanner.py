@@ -164,6 +164,9 @@ def price_books(row,books,odds,budget,threshold,limit,role):
         raise ValueError('Стакан устарел. Повторите запрос.')
     results=[]
     for i,b in enumerate(books):
+        if row.get('game')=='soccer' and i==0:
+            results.append(None)
+            continue
         x=quote(b,odds[1-i],budget,row['rate'],threshold,limit,role)
         if x:
             x.update(feeRate=row['rate'],minimum=float(b['min_order_size']))

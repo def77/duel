@@ -25,9 +25,11 @@ function draw(info,pairs){
 }
 function render(){
  const q=$('search').value.toLowerCase().trim(),venue=$('venue').value
- const list=rows.filter(r=>(!venue||r.venue===venue)&&[r.title,r.a,r.b].join(' ').toLowerCase().includes(q)
+ const list=rows.filter(r=>(!$('tradeSport').value||r.game===$('tradeSport').value)&&(!venue||r.venue===venue)&&[r.title,r.a,r.b].join(' ').toLowerCase().includes(q)
   &&(filter==='all'||(filter==='pair'?r.status==='both':r[filter])))
  $('count').textContent=list.length
+ const paired=list.filter(r=>r.status==='both')
+ $('tradeStats').textContent='В выборке · пар '+paired.length+' · расчёт пар '+cash(paired.reduce((s,r)=>s+r.profit,0))+' · под риском '+cash(list.reduce((s,r)=>s+r.risk,0))
  const opened=new Set([...document.querySelectorAll('details[open]')].map(e=>e.dataset.id))
  $('list').innerHTML=list.map(r=>{
    const id=r.at+'-'+r.venue+'-'+r.title
@@ -49,7 +51,7 @@ function render(){
     <div class="more">${esc(details.join(' · '))}</div></details>`
  }).join('')||'<p>Нет записей по выбранным условиям</p>'
 }
-$('search').oninput=$('venue').onchange=render
+$('tradeSport').onchange=$('search').oninput=$('venue').onchange=render
 $('tabs').onclick=e=>{
  if(!e.target.dataset.f)return
  filter=e.target.dataset.f
@@ -107,7 +109,7 @@ refresh()
 
 function duration(r){return r.last-r.start}
 function lifeRows(i){
- return i.lifetimes.filter(r=>(!$('marketFilter').value||r.venue===$('marketFilter').value)&&
+ return i.lifetimes.filter(r=>(!$('lifeSport').value||r.game===$('lifeSport').value)&&(!$('marketFilter').value||r.venue===$('marketFilter').value)&&
   (!$('phase').value||String(r.stage)===$('phase').value))
 }
 function fields(r){
@@ -135,7 +137,7 @@ function showLife(i){
   return `<div class="episode"><div><b>${title}</b><small>${stamp} МСК · ${mode} · ${venue} · ${team}</small></div><div><b>${seconds} с · пик ${peak}%</b><small>${status}</small></div></div>`
  }).join('')+(signals.length>100?'Последние 100 записей. Полный список в CSV.':signals.length?'':'Нет записей')
 }
-$('phase').onchange=$('marketFilter').onchange=()=>showLife(latest.info)
+$('lifeSport').onchange=$('phase').onchange=$('marketFilter').onchange=()=>showLife(latest.info)
 $('lifeCSV').onclick=()=>{
  const lines=[['Старт МСК','Матч','Биржа','Команда на бирже','Стадия','Наблюдение, с','Пик ROI, %','Статус'],...lifeRows(latest.info).map(fields)]
  const quote=s=>'"'+s.replace(/^([\s]*[=@+\-])/,"'$1").replaceAll('"','""')+'"'
