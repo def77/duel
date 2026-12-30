@@ -309,6 +309,18 @@ function emptyMessage(){
  if(!current.length)return 'Матчи совпали, но нет доступных расчётов. Проверьте стаканы в деталях поиска.'
  return tab==='alerts'?'Свежих сигналов по порогу нет':'Нет подходящих расчётов. Проверьте фильтры.'
 }
+// Asks are sorted and aggregated by scanner.price_books, before budget limits.
+function availableUSD(r){
+ const [price,size]=r.x.asks?.[0]||[]
+ return price>0&&price<1&&size>0&&Number.isFinite(price*size)?price*size:null
+}
+function availabilityCell(r){
+ const value=availableUSD(r)
+ if(value===null)return '<span title="Нет объёма в стакане">—</span>'
+ const [price,size]=r.x.asks[0]
+ const hint=venueName(r.venue||'poly')+' · '+fmt(size)+' долей × '+cent(price)+' · без комиссии'
+ return '<span title="'+esc(hint)+'">'+cash(value)+'</span>'
+}
 function render(){
  const venue=$('venue').value
  $('feedStatus').innerHTML=tab==='history'?'':healthPanel(venue)
@@ -320,7 +332,11 @@ function render(){
  const list=$('hideLoss').checked?matches.filter(r=>r.x.roi>=0):matches
  visible=list.filter(r=>inStage(r))
  const onlyLosses=!visible.length&&matches.some(r=>inStage(r))
- if(sort!=='time')visible.sort((a,b)=>dir*(a.x[sort]-b.x[sort]))
+ if(sort==='available')visible.sort((a,b)=>{
+  const x=availableUSD(a),y=availableUSD(b)
+  return x==null||y==null?Number(x==null)-Number(y==null):dir*(x-y)
+ })
+ else if(sort!=='time')visible.sort((a,b)=>dir*(a.x[sort]-b.x[sort]))
  const n= signalCount()
  $('badge').textContent=tab==='history'?visible.length+' записей':'Сигналы · '+n
  $('heading').textContent=names[tab]
@@ -336,12 +352,12 @@ function render(){
   el.textContent=({all:'Все',live:'Лайв',pre:'Прематч'})[key]+'  '+list.filter(r=>inStage(r,key)).length
  }
  $('roiSort').textContent='ROI'+(sort==='roi'?dir<0?' ↓':' ↑':'')
- $('volSort').textContent='Объём'+(sort==='total'?dir<0?' ↓':' ↑':'')
+ $('volSort').textContent='Доступно'+(sort==='available'?dir<0?' ↓':' ↑':'')
  if(!visible.some(r=>r.key===selected))selected=visible[0]?.key
  const active=visible.find(r=>r.key===selected)
  $('rows').innerHTML=visible.map((r,j)=>{
   let old=stale(r),t=tab==='history'?time(r.at,true):r.live?'LIVE':time(r.start)
-  return '<button class="tr '+(r.key===selected?'active':'')+'" data-index="'+j+'" title="'+esc(r.title)+'"><span class="team flex">'+game(r.code)+'<div><b>'+esc(rowName(r))+'</b><small>'+t+(tab==='history'?' · '+date(r.at):r.live?'':' · '+date(r.start))+' · '+role(r)+'</small><small class="life '+(confirmed(r)?'green':'')+'">'+[stateLabel(r),'<span data-book-age="'+j+'">'+bookAge(r)+'</span>'].filter(Boolean).join(' · ')+'</small></div></span><span class="'+(t==='LIVE'?'live':'muted')+'">'+(t==='LIVE'?'● ':'')+t+(tab==='history'?'<small class="subdate">'+date(r.at)+' · '+role(r)+'</small>':r.live?'':'<small class="subdate">'+date(r.start)+'</small>')+'</span><span>'+(venue==='both'?'<small class="exchange">'+venueName(r.venue)+'</small>':'')+fmt(r.x.shares/(r.x.pm+r.x.fee))+'</span><span>'+fmt(r.odds)+'</span><span>'+cash(r.x.total)+'</span><strong class="'+(old?'old':r.x.roi>0?'green':'red')+'">'+pct(r.x.roi)+(old?' *':'')+'</strong>'+icon('chevron-right')+'</button>'
+  return '<button class="tr '+(r.key===selected?'active':'')+'" data-index="'+j+'" title="'+esc(r.title)+'"><span class="team flex">'+game(r.code)+'<div><b>'+esc(rowName(r))+'</b><small>'+t+(tab==='history'?' · '+date(r.at):r.live?'':' · '+date(r.start))+' · '+role(r)+'</small><small class="life '+(confirmed(r)?'green':'')+'">'+[stateLabel(r),'<span data-book-age="'+j+'">'+bookAge(r)+'</span>'].filter(Boolean).join(' · ')+'</small></div></span><span class="'+(t==='LIVE'?'live':'muted')+'">'+(t==='LIVE'?'● ':'')+t+(tab==='history'?'<small class="subdate">'+date(r.at)+' · '+role(r)+'</small>':r.live?'':'<small class="subdate">'+date(r.start)+'</small>')+'</span><span>'+(venue==='both'?'<small class="exchange">'+venueName(r.venue)+'</small>':'')+fmt(r.x.shares/(r.x.pm+r.x.fee))+'</span><span>'+fmt(r.odds)+'</span>'+availabilityCell(r)+'<strong class="'+(old?'old':r.x.roi>0?'green':'red')+'">'+pct(r.x.roi)+(old?' *':'')+'</strong>'+icon('chevron-right')+'</button>'
  }).join('')||'<div class="empty">'+(onlyLosses?'Все подходящие вилки в минусе. Снимите галочку «Скрыть минусовые», чтобы их увидеть.':emptyMessage())+'</div>'
  $('side').innerHTML=active?detail(active):'<div class="empty">'+icon('calculator')+'<p>Выберите матч для расчёта</p></div>'
  if($('detail').open&&tab!=='history')updateDetail(current.find(r=>r.key===dialogKey))
@@ -499,7 +515,7 @@ $('sound').onclick=async()=>{
 }
 $('query').oninput=render
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!document.querySelector('dialog[open]')&&e.target.tagName!=='INPUT'){e.preventDefault();$('query').focus()}})
-for(const [id,key] of [['roiSort','roi'],['volSort','total']])$(id).onclick=()=>{dir=sort===key?-dir:-1;sort=key;render()}
+for(const [id,key] of [['roiSort','roi'],['volSort','available']])$(id).onclick=()=>{dir=sort===key?-dir:-1;sort=key;render()}
 $('role').onchange=()=>{save('role',$('role').value);reset()}
 $('venue').onchange=()=>{save('venueMode',$('venue').value)
  const url=new URL(location.href)
