@@ -64,6 +64,17 @@ class WebTest(unittest.TestCase):
             self.assertLess(page.index(b'"theme": "lavender"'),page.index(b'/edge/theme.js'))
             self.assertIn(b'/edge/theme.css',page)
 
+    def test_liquidity_preference(self):
+        user=self.login(2)
+        old=dict(bank=100,minSize=0,threshold=0,limit='')
+        self.call('/api/settings',user,dict(key='prefs',value=old))
+        for amount in (0,500,500.01):
+            self.call('/api/settings',user,dict(key='prefs',value=dict(old,minLiquidity=amount)))
+            self.assertEqual(self.site.settings(2)['prefs']['minLiquidity'],amount)
+        for amount in (-1,True,'500',1e10):
+            self.call('/api/settings',user,dict(key='prefs',value=dict(old,minLiquidity=amount)),400)
+        self.assertEqual(self.site.settings(3),{})
+
     def test_scanner_filters(self):
         user=self.login(2)
         for key,value in [('matchStage','pre'),('lossFilter','show')]:

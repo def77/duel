@@ -14,9 +14,9 @@ def check(base='http://127.0.0.1:3000'):
             if attempt==9:
                 raise SystemExit('Нет ответа Edgeflow. Проверь systemctl status edgeflow')
             time.sleep(1)
-    if b'id="feedStatus"' not in html or b'app.js?v=depth1' not in html:
+    if b'id="feedStatus"' not in html or b'app.js?v=liquidity1' not in html:
         raise SystemExit('Сервер отдаёт старый интерфейс')
-    print('Edgeflow depth1 · Обе площадки', flush=True)
+    print('Edgeflow liquidity1 · Обе площадки', flush=True)
     data=dict(venue='both',direct=True,stream=True,game='all',mode='',role='taker',budget=100,threshold=0)
     request=Request(base+'/scan',json.dumps(data).encode(),{'Content-Type':'application/json','X-Scan':'1'})
     for attempt in range(16):

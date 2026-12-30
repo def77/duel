@@ -19,7 +19,7 @@ const getSaved=(k,d)=>{try{return account?.settings[k]??JSON.parse(localStorage.
 function save(k,v){
  if(account&&k!=='history')window.saveSetting(k,v)
  try{localStorage.setItem(prefix+'edge-'+k,JSON.stringify(v))}catch{$('notice').textContent='Браузер не смог сохранить историю.'}}
-let prefs=getSaved('prefs',{bank:100,threshold:0,minSize:0,limit:''})
+let prefs={minLiquidity:0,...getSaved('prefs',{bank:100,threshold:0,minSize:0,limit:''})}
 let archive=getSaved('history',[]),current=[],visible=[],last=null,selected='',tab='scan',mode=getSaved('matchStage','all'),sort='roi',dir=-1
 $('hideLoss').checked=getSaved('lossFilter','hide')==='hide'
 $('hideLoss').onchange=()=>{
@@ -41,12 +41,13 @@ function matchLinks(r){
 $('role').value=getSaved('role','taker')
 function setLabels(){
  $('bankBtn').textContent='Бюджет $'+prefs.bank
- $('thresholdBtn').textContent='Порог '+prefs.threshold+'%'
+ $('thresholdBtn').textContent='Порог '+prefs.threshold+'%'+(prefs.minLiquidity?' · от $'+prefs.minLiquidity:'')
 }
 setLabels()
 const stale=r=>Date.now()>=r.until
 const confirmed=r=>r.x.state==='confirmed'&&Date.now()<r.x.verifiedUntil*1000&&!stale(r)
-const signal=r=>(confirmed(r)||r.x.state==='maker')&&r.x.profit>0&&r.x.roi+1e-9>=prefs.threshold&&r.x.total+1e-8>=prefs.minSize
+const liquid=r=>!prefs.minLiquidity||(availableUSD(r)??0)+1e-9>=prefs.minLiquidity
+const signal=r=>liquid(r)&&(confirmed(r)||r.x.state==='maker')&&r.x.profit>0&&r.x.roi+1e-9>=prefs.threshold&&r.x.total+1e-8>=prefs.minSize
 const role=r=>r.x.role==='maker'?'Мейкер':'Тейкер'
 const rowName=r=>r.code==='soccer'?r.title.split(' · ').slice(2).join(' · ')+' · '+r.pm:r.pm+' · '+r.du
 const stat=(a,b)=>'<div class="flex between stat"><small>'+esc(a)+'</small><b>'+esc(b)+'</b></div>'
@@ -328,10 +329,12 @@ function render(){
  $('venueColumn').textContent=venue==='both'?'Площадка':venueName(venue)
  $('venueFooter').textContent=venue==='both'?'Polymarket / Predict.fun':venueName(venue)
  const query=$('query').value.toLowerCase().trim()
- const matches=(tab==='history'?archive:current).filter(r=>(venue==='both'||(r.venue||'poly')===venue)&&(tab!=='alerts'||signal(r)&&!stale(r))&&($('game').value==='all'||($('game').value==='esports'&&!sports[r.code])||r.code===$('game').value)&&r.title.toLowerCase().includes(query))
+ const candidates=(tab==='history'?archive:current).filter(r=>(venue==='both'||(r.venue||'poly')===venue)&&(tab!=='alerts'||signal(r)&&!stale(r))&&($('game').value==='all'||($('game').value==='esports'&&!sports[r.code])||r.code===$('game').value)&&r.title.toLowerCase().includes(query))
+ const matches=candidates.filter(liquid)
  const list=$('hideLoss').checked?matches.filter(r=>r.x.roi>=0):matches
  visible=list.filter(r=>inStage(r))
  const onlyLosses=!visible.length&&matches.some(r=>inStage(r))
+ const lowLiquidity=!visible.length&&!onlyLosses&&candidates.some(r=>inStage(r))
  if(sort==='available')visible.sort((a,b)=>{
   const x=availableUSD(a),y=availableUSD(b)
   return x==null||y==null?Number(x==null)-Number(y==null):dir*(x-y)
@@ -358,7 +361,7 @@ function render(){
  $('rows').innerHTML=visible.map((r,j)=>{
   let old=stale(r),t=tab==='history'?time(r.at,true):r.live?'LIVE':time(r.start)
   return '<button class="tr '+(r.key===selected?'active':'')+'" data-index="'+j+'" title="'+esc(r.title)+'"><span class="team flex">'+game(r.code)+'<div><b>'+esc(rowName(r))+'</b><small>'+t+(tab==='history'?' · '+date(r.at):r.live?'':' · '+date(r.start))+' · '+role(r)+'</small><small class="life '+(confirmed(r)?'green':'')+'">'+[stateLabel(r),'<span data-book-age="'+j+'">'+bookAge(r)+'</span>'].filter(Boolean).join(' · ')+'</small></div></span><span class="'+(t==='LIVE'?'live':'muted')+'">'+(t==='LIVE'?'● ':'')+t+(tab==='history'?'<small class="subdate">'+date(r.at)+' · '+role(r)+'</small>':r.live?'':'<small class="subdate">'+date(r.start)+'</small>')+'</span><span>'+(venue==='both'?'<small class="exchange">'+venueName(r.venue)+'</small>':'')+fmt(r.x.shares/(r.x.pm+r.x.fee))+'</span><span>'+fmt(r.odds)+'</span>'+availabilityCell(r)+'<strong class="'+(old?'old':r.x.roi>0?'green':'red')+'">'+pct(r.x.roi)+(old?' *':'')+'</strong>'+icon('chevron-right')+'</button>'
- }).join('')||'<div class="empty">'+(onlyLosses?'Все подходящие вилки в минусе. Снимите галочку «Скрыть минусовые», чтобы их увидеть.':emptyMessage())+'</div>'
+ }).join('')||'<div class="empty">'+(lowLiquidity?'Нет вилок с ликвидностью от $'+prefs.minLiquidity+' по лучшей цене. Измените порог в настройках поиска.':onlyLosses?'Все подходящие вилки в минусе. Снимите галочку «Скрыть минусовые», чтобы их увидеть.':emptyMessage())+'</div>'
  $('side').innerHTML=active?detail(active):'<div class="empty">'+icon('calculator')+'<p>Выберите матч для расчёта</p></div>'
  if($('detail').open&&tab!=='history')updateDetail(current.find(r=>r.key===dialogKey))
  $('rows').dataset.expired=visible.filter(stale).length
