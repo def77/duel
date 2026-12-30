@@ -20,7 +20,14 @@ function save(k,v){
  if(account&&k!=='history')window.saveSetting(k,v)
  try{localStorage.setItem(prefix+'edge-'+k,JSON.stringify(v))}catch{$('notice').textContent='Браузер не смог сохранить историю.'}}
 let prefs=getSaved('prefs',{bank:100,threshold:0,minSize:0,limit:''})
-let archive=getSaved('history',[]),current=[],visible=[],last=null,selected='',tab='scan',mode='all',sort='roi',dir=-1
+let archive=getSaved('history',[]),current=[],visible=[],last=null,selected='',tab='scan',mode=getSaved('matchStage','all'),sort='roi',dir=-1
+$('hideLoss').checked=getSaved('lossFilter','hide')==='hide'
+$('hideLoss').onchange=()=>{
+ save('lossFilter',$('hideLoss').checked?'hide':'show')
+ render()
+}
+const inStage=(r,stage=mode)=>stage==='all'||(stage==='live')===Boolean(r.live)
+const signalCount=()=>current.filter(r=>inStage(r)&&signal(r)&&!stale(r)).length
 let paused=false,busy=false,next=0,generation=0,previous=new Set(),sound=false,ctx,failed=false
 const venueChoice=new URLSearchParams(location.search).get('venue')||getSaved('venueMode','both')
 if([...$('venue').options].some(o=>o.value===venueChoice))$('venue').value=venueChoice
@@ -295,7 +302,7 @@ function bookAge(r){
  return (r.x.sourceTime?'Проверка ':'Стакан ')+age
 }
 function emptyMessage(){
- if(tab==='history')return 'История пока пуста'
+ if(tab==='history')return archive.length?'Нет записей по выбранным фильтрам':'История пока пуста'
  if(failed)return 'Не удалось получить данные. Повторяем запрос…'
  if(!last)return paused?'Сканер на паузе':'Сверяем матчи и цены…'
  if(!last.found)return 'Совпадений с Duel пока нет. Смотрите расписание в деталях поиска.'
@@ -309,11 +316,13 @@ function render(){
  $('venueColumn').textContent=venue==='both'?'Площадка':venueName(venue)
  $('venueFooter').textContent=venue==='both'?'Polymarket / Predict.fun':venueName(venue)
  const query=$('query').value.toLowerCase().trim()
- const list=(tab==='history'?archive:current).filter(r=>(venue==='both'||(r.venue||'poly')===venue)&&(tab!=='alerts'||signal(r)&&!stale(r))&&($('game').value==='all'||($('game').value==='esports'&&!sports[r.code])||r.code===$('game').value)&&r.title.toLowerCase().includes(query))
- visible=list.filter(r=>mode==='all'||(mode==='live')===r.live)
+ const matches=(tab==='history'?archive:current).filter(r=>(venue==='both'||(r.venue||'poly')===venue)&&(tab!=='alerts'||signal(r)&&!stale(r))&&($('game').value==='all'||($('game').value==='esports'&&!sports[r.code])||r.code===$('game').value)&&r.title.toLowerCase().includes(query))
+ const list=$('hideLoss').checked?matches.filter(r=>r.x.roi>=0):matches
+ visible=list.filter(r=>inStage(r))
+ const onlyLosses=!visible.length&&matches.some(r=>inStage(r))
  if(sort!=='time')visible.sort((a,b)=>dir*(a.x[sort]-b.x[sort]))
- const n= current.filter(r=>signal(r)&&!stale(r)).length
- $('badge').textContent=tab==='history'?list.length+' записей':'Сигналы · '+n
+ const n= signalCount()
+ $('badge').textContent=tab==='history'?visible.length+' записей':'Сигналы · '+n
  $('heading').textContent=names[tab]
  $('line').textContent=tab==='scan'?'Линия матчей':tab==='history'?'Последние расчёты':'По заданному порогу'
  $('when').textContent=tab==='history'?'Снимок':'Старт'
@@ -323,7 +332,8 @@ function render(){
  for(const el of document.querySelectorAll('[data-mode]')){
   let key=el.dataset.mode
   el.classList.toggle('chosen',key===mode)
-  el.textContent=({all:'Все',live:'Лайв',pre:'Прематч'})[key]+'  '+list.filter(r=>key==='all'||(key==='live')===r.live).length
+  el.setAttribute('aria-pressed',String(key===mode))
+  el.textContent=({all:'Все',live:'Лайв',pre:'Прематч'})[key]+'  '+list.filter(r=>inStage(r,key)).length
  }
  $('roiSort').textContent='ROI'+(sort==='roi'?dir<0?' ↓':' ↑':'')
  $('volSort').textContent='Объём'+(sort==='total'?dir<0?' ↓':' ↑':'')
@@ -332,7 +342,7 @@ function render(){
  $('rows').innerHTML=visible.map((r,j)=>{
   let old=stale(r),t=tab==='history'?time(r.at,true):r.live?'LIVE':time(r.start)
   return '<button class="tr '+(r.key===selected?'active':'')+'" data-index="'+j+'" title="'+esc(r.title)+'"><span class="team flex">'+game(r.code)+'<div><b>'+esc(rowName(r))+'</b><small>'+t+(tab==='history'?' · '+date(r.at):r.live?'':' · '+date(r.start))+' · '+role(r)+'</small><small class="life '+(confirmed(r)?'green':'')+'">'+[stateLabel(r),'<span data-book-age="'+j+'">'+bookAge(r)+'</span>'].filter(Boolean).join(' · ')+'</small></div></span><span class="'+(t==='LIVE'?'live':'muted')+'">'+(t==='LIVE'?'● ':'')+t+(tab==='history'?'<small class="subdate">'+date(r.at)+' · '+role(r)+'</small>':r.live?'':'<small class="subdate">'+date(r.start)+'</small>')+'</span><span>'+(venue==='both'?'<small class="exchange">'+venueName(r.venue)+'</small>':'')+fmt(r.x.shares/(r.x.pm+r.x.fee))+'</span><span>'+fmt(r.odds)+'</span><span>'+cash(r.x.total)+'</span><strong class="'+(old?'old':r.x.roi>0?'green':'red')+'">'+pct(r.x.roi)+(old?' *':'')+'</strong>'+icon('chevron-right')+'</button>'
- }).join('')||'<div class="empty">'+emptyMessage()+'</div>'
+ }).join('')||'<div class="empty">'+(onlyLosses?'Все подходящие вилки в минусе. Снимите галочку «Скрыть минусовые», чтобы их увидеть.':emptyMessage())+'</div>'
  $('side').innerHTML=active?detail(active):'<div class="empty">'+icon('calculator')+'<p>Выберите матч для расчёта</p></div>'
  if($('detail').open&&tab!=='history')updateDetail(current.find(r=>r.key===dialogKey))
  $('rows').dataset.expired=visible.filter(stale).length
@@ -387,7 +397,7 @@ async function scan(){
   current=result.sort((a,b)=>b.x.roi-a.x.roi)
   const fresh=new Set(current.filter(r=>!stale(r)&&signal(r)).map(r=>r.key))
   const changed=[...fresh].some(k=>!previous.has(k))
-  if(changed)beep()
+  if(changed&&current.some(r=>inStage(r)&&fresh.has(r.key)&&!previous.has(r.key)))beep()
   previous=fresh
   if(current.length&&(changed||at-lastArchive>=15000)){
    archive=[...current.map(r=>({...r,archived:true,key:r.key+'-'+at})),...archive].slice(0,120)
@@ -451,8 +461,8 @@ document.addEventListener('click',e=>{
   return
  }
  if(d.tab){
-  tab=d.tab;selected='';mode='all';sort=tab==='history'?'time':'roi';dir=-1;render()
- }else if(d.mode){mode=d.mode;render()}
+  tab=d.tab;selected='';sort=tab==='history'?'time':'roi';dir=-1;render()
+ }else if(d.mode){mode=d.mode;save('matchStage',mode);render()}
  else if(d.open){for(const k in prefs)$(k).value=prefs[k];openDialog('settings')}
  else if(el.classList.contains('close'))el.closest('dialog').close()
  else if(d.index!=null||d.expand!=null){
@@ -505,7 +515,7 @@ $('toggle').onclick=()=>{paused=!paused;labels();if(!paused)scan()}
 $('interval').onchange=()=>next=Date.now()+Number($('interval').value)*1000
 setInterval(()=>{
  if(!busy&&!paused&&Date.now()>=next-30&&!document.hidden)scan()
- if(visible.filter(stale).length!==Number($('rows').dataset.expired)||tab==='alerts'&&visible.some(stale)||$('badge').textContent.startsWith('Сигналы')&&$('badge').textContent!=='Сигналы · '+current.filter(r=>signal(r)&&!stale(r)).length)render()
+ if(visible.filter(stale).length!==Number($('rows').dataset.expired)||tab==='alerts'&&visible.some(stale)||$('badge').textContent.startsWith('Сигналы')&&$('badge').textContent!=='Сигналы · '+signalCount())render()
  if(paused||Number($('interval').value)>1)render()
  for(const el of document.querySelectorAll('[data-book-age]')){
   const row=visible[+el.dataset.bookAge]

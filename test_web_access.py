@@ -64,6 +64,14 @@ class WebTest(unittest.TestCase):
             self.assertLess(page.index(b'"theme": "lavender"'),page.index(b'/edge/theme.js'))
             self.assertIn(b'/edge/theme.css',page)
 
+    def test_scanner_filters(self):
+        user=self.login(2)
+        for key,value in [('matchStage','pre'),('lossFilter','show')]:
+            self.call('/api/settings',user,dict(key=key,value=value))
+            self.call('/api/settings',user,dict(key=key,value='unknown'),400)
+        self.assertEqual(self.site.settings(2),dict(matchStage='pre',lossFilter='show'))
+        self.assertEqual(self.site.settings(3),{})
+
     def test_isolation(self):
         user,other=self.login(2),self.login(3)
         self.call('/',status=303)

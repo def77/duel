@@ -83,7 +83,8 @@ class Website:
         with closing(sqlite3.connect(self.path)) as db, db:
             if change is not None:
                 key,value=change['key'],change['value']
-                choices={'theme':('graphite','lavender','white'),'venueMode':('both','poly','predict'),'role':('maker','taker','improve'),
+                choices={'matchStage':('all','pre','live'),'lossFilter':('hide','show'),
+                         'theme':('graphite','lavender','white'),'venueMode':('both','poly','predict'),'role':('maker','taker','improve'),
                          'game':('all','esports',*self.hub.games)}
                 if key=='prefs':
                     bounds={'bank':(1,1e6),'minSize':(0,1e9),'limit':(.01,1e6),'threshold':(0,1e5)}
@@ -225,7 +226,7 @@ class Gateway(BaseHTTPRequestHandler):
                 text=text.replace('</head>', '<link rel="stylesheet" href="/edge/theme.css?v=1">'
                                   '<script src="/edge/theme.js?v=1"></script></head>')
             if path=='/':
-                text=text.replace('app.js?v=book2','app.js?v=book2-access1')
+                text=text.replace('app.js?v=filters1','app.js?v=filters1-access1')
                 text=re.sub(r'<a class="circle" href="/edge/classic.html".*?</a>',
                             '<a class="circle" href="/account" title="Аккаунт и доступ" aria-label="Аккаунт"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"/></svg></a>',text)
                 if admin:

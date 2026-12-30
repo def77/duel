@@ -127,3 +127,17 @@ button.editTotal{justify-content:space-between}
  #detail .amountEdit:has(#unitSwitch:not([hidden])) .amountBox{min-width:100px}
  #detail .amountEdit:has(#unitSwitch:not([hidden])) #amountLabel{flex:1 0 50%}
 }
+
+.toolbar{height:auto;min-height:68px;flex-wrap:wrap;padding-block:12px}
+.quickFilters{flex-wrap:wrap;gap:14px}
+.toolbar .modes{background:var(--bg);border:var(--line);border-radius:11px;padding:3px;gap:2px}
+.toolbar .modes button{padding:0 12px;border-radius:8px;min-height:32px;height:auto}
+.toolbar .modes .chosen{background:var(--selected,#16352f);color:var(--a)}
+.toolbar .modes .chosen:before{display:none}
+.hideLoss{display:flex;align-items:center;gap:7px;cursor:pointer;font-size:13px}
+.hideLoss input{appearance:auto;accent-color:var(--a);margin:0;width:16px;height:16px;cursor:pointer}
+@media(max-width:720px){
+ .quickFilters{width:100%;justify-content:center;gap:10px}
+ .toolbar .modes{flex:1}
+ .toolbar .modes button{flex:1 0 auto;padding:0 5px;font-size:12px}
+}
